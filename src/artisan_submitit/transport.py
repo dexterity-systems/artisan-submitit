@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from concurrent.futures import CancelledError, Future
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from artisan.orchestration.runner_api import (
     AdmittedAssignment,
@@ -23,6 +23,7 @@ from artisan.orchestration.runner_api import (
     CancellationStatus,
     CommandOwnershipError,
     CuratorAdmissionReference,
+    CuratorDispatch,
     CuratorReply,
     OwnershipState,
     RunnerResources,
@@ -31,7 +32,12 @@ from artisan.orchestration.runner_api import (
     WorkerOwner,
 )
 
-from artisan_submitit.calls import ProbeDispatch, capture_pack, capture_probe
+from artisan_submitit.calls import (
+    PackDispatch,
+    ProbeDispatch,
+    capture_pack,
+    capture_probe,
+)
 from artisan_submitit.cancellation import (
     cancel_jobs,
     query_job_states,
@@ -47,10 +53,11 @@ from artisan_submitit.control import (
 from artisan_submitit.gpu import GPUProbeReply, GPUProbeSpec, ScheduledGPUProfile
 from artisan_submitit.software import SlurmSoftware
 
+if TYPE_CHECKING:
+    from artisan.schemas.execution.delivery_diagnostics import DeliveryDiagnostics
 
-def _transport_failure(
-    error: BaseException, dispatch: AssignmentDispatch | ProbeDispatch
-) -> Exception:
+
+def _transport_failure(error: BaseException, dispatch: PackDispatch) -> Exception:
     """Pre-entry transport errors never acquire scientific failure authority."""
     message = str(error)
     for value in sorted(
@@ -133,13 +140,21 @@ class SchedulerAssignmentHandle(SchedulerHandle[SealedDelivery]):
     ) -> None:
         super().__init__(owner, index)
         self._attempt = attempt
+        self._diagnostics: DeliveryDiagnostics | None = None
 
     @property
     def attempt(self) -> AssignmentAttempt:
         return self._attempt
 
+    def delivery_diagnostics(self) -> DeliveryDiagnostics | None:
+        """Return worker observations from the reply that decided this unit's result."""
+        return self._diagnostics
+
     def decode(self, encoded: str) -> SealedDelivery:
-        return AssignmentReply.model_validate_json(encoded).result(
+        reply = AssignmentReply.model_validate_json(encoded)
+        if not self.done() and reply.attempt == self.attempt:
+            self._diagnostics = reply.diagnostics
+        return reply.result(
             self.attempt,
             sensitive_values=tuple(self.owner.dispatch.runtime_env.values()),
         )
@@ -173,7 +188,7 @@ class PackOwner(ABC):
         self,
         assignments: Sequence[AdmittedAssignment] | AdmittedCurator | GPUProbeSpec,
         software: SlurmSoftware,
-        dispatch: AssignmentDispatch | ProbeDispatch,
+        dispatch: PackDispatch,
         control_root: Path,
     ) -> None:
         self.assignments = assignments
@@ -482,7 +497,7 @@ class PackOwner(ABC):
                 request = capture_pack(
                     self.assignments,
                     self.software,
-                    cast(AssignmentDispatch, self.dispatch),
+                    cast(AssignmentDispatch | CuratorDispatch, self.dispatch),
                     self.directory,
                 )
             if self._stop.is_set():

@@ -13,8 +13,11 @@ from .helpers import (
     RESOURCES,
     assert_closed,
     cancelled_worker_keeps_sibling,
+    configured_calls,
+    executions,
     pipeline,
     runner,
+    worker_locks_environment,
 )
 
 pytestmark = [pytest.mark.integration, pytest.mark.slurm, pytest.mark.timeout(600)]
@@ -39,7 +42,7 @@ def test_srun_batched_pipeline_inside_allocation(tmp_path: Path) -> None:
         )
         assert result.status == StepStatus.SUCCEEDED, result.error
         assert result.succeeded_count == 4
-        handles = owner.executions[-1].handles
+        handles = executions(owner)[-1].handles
         assert len(handles) == 4
         assert sorted(
             Counter(id(handle.worker_owner) for handle in handles).values()
@@ -52,3 +55,11 @@ def test_srun_batched_pipeline_inside_allocation(tmp_path: Path) -> None:
 
 def test_srun_cancellation_does_not_stop_sibling_worker(tmp_path: Path) -> None:
     cancelled_worker_keeps_sibling(tmp_path, "srun")
+
+
+def test_configured_calls_run_in_the_scheduled_worker(tmp_path: Path) -> None:
+    configured_calls(tmp_path, "srun")
+
+
+def test_worker_locks_its_environment_against_cleanup(tmp_path: Path) -> None:
+    worker_locks_environment(tmp_path, "srun")

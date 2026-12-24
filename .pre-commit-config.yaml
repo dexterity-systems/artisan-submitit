@@ -22,7 +22,7 @@ repos:
       - id: name-tests-test
         args: ["--pytest-test-first"]
         # Support code and the installed fixture application are not test modules.
-        exclude: ^tests/(integration/helpers\.py|qualification/)
+        exclude: ^tests/(prepared\.py|integration/helpers\.py|qualification/)
       - id: trailing-whitespace
 
   - repo: https://github.com/pre-commit/pygrep-hooks

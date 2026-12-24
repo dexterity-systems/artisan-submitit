@@ -11,20 +11,23 @@ import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Literal, Self
+from typing import ClassVar, Literal, Self
 
 from artisan.orchestration.runner_api import (
     Assignment,
     CompiledPlan,
     ContainerLauncherIdentity,
     ExecuteAdapter,
+    ExternalAccessMount,
     NativeGPUAllocation,
     PreparedAssignmentSoftware,
     PreparedCuratorSoftware,
+    PreparedExternalFiles,
     PreparedLocalBindings,
     PreparedNativeEnvironment,
     RunnerResources,
     RuntimeCompatibility,
+    native_executable,
     verify_native_gpu_loader,
 )
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -167,6 +170,7 @@ def verify_submitit_plugins() -> None:
 class SlurmSoftware(PreparedAssignmentSoftware, PreparedCuratorSoftware):
     """Add scheduler identity without replacing scientific or local-launch evidence."""
 
+    supports_configured_calls: ClassVar[bool] = True
     local: PreparedLocalBindings
     scheduler: SchedulerSoftware
     resources_json: str
@@ -198,12 +202,35 @@ class SlurmSoftware(PreparedAssignmentSoftware, PreparedCuratorSoftware):
         return self.local.application_modules
 
     @property
-    def bootstrap_script(self) -> Path:
-        """Locate the installed provider bootstrap inside the prepared worker."""
+    def external_files(self) -> Mapping[str, PreparedExternalFiles]:
+        """Expose the runner's external installations, shared with compute nodes."""
+        return self.local.external_files
+
+    @property
+    def external_provider(self) -> Literal["local"]:
+        return self.local.external_provider
+
+    @property
+    def external_mounts(self) -> tuple[ExternalAccessMount, ...]:
+        return self.local.external_mounts
+
+    @property
+    def _prepared_worker(self) -> PreparedNativeEnvironment:
         worker = self.local.worker
         if not isinstance(worker, PreparedNativeEnvironment):
             msg = "Scheduler bootstrap requires a prepared worker"
             raise ValueError(msg)
+        return worker
+
+    @property
+    def worker_python(self) -> Path:
+        """Select the worker interpreter that can import local and locked packages."""
+        return native_executable(self._prepared_worker, "python")
+
+    @property
+    def bootstrap_script(self) -> Path:
+        """Locate the installed provider bootstrap inside the prepared worker."""
+        worker = self._prepared_worker
         if not any(
             package.name == "artisan-submitit"
             for package in self.compatibility.packages
@@ -211,16 +238,21 @@ class SlurmSoftware(PreparedAssignmentSoftware, PreparedCuratorSoftware):
             msg = "Prepared worker lacks the provider package"
             raise ValueError(msg)
         major, minor, *_ = self.compatibility.python_version.split(".")
-        path = (
-            worker.prefix
-            / "lib"
+        installed = (
+            Path("lib")
             / f"python{major}.{minor}"
             / "site-packages/artisan_submitit/bootstrap.py"
         )
-        if not path.is_file() or not path.resolve().is_relative_to(worker.prefix):
-            msg = "Prepared worker lacks an in-prefix provider bootstrap"
-            raise ValueError(msg)
-        return path
+        # The provider is in the local-code layer or in the dependency prefix.
+        for directory in worker.executable_directories:
+            root = directory.parent
+            path = root / installed
+            if path.is_file():
+                if path.resolve().is_relative_to(root):
+                    return path
+                break
+        msg = "Prepared worker lacks a provider bootstrap inside its environment"
+        raise ValueError(msg)
 
     @property
     def resources(self) -> RunnerResources:

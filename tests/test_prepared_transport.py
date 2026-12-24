@@ -20,6 +20,7 @@ from artisan.orchestration.runner_api import (
     OwnershipState,
     SealedDelivery,
 )
+from artisan.schemas.execution.delivery_diagnostics import DeliveryDiagnostics
 
 from artisan_submitit.control import (
     EntryEvidence,
@@ -125,6 +126,62 @@ def test_result_does_not_close_pending_scheduler_owner(tmp_path: Path) -> None:
     assert owner.handles[0].done()
     assert owner.handles[0].result().delivery.attempt == _attempt()
     assert owner.handles[0].ownership_state() == OwnershipState.PENDING
+
+
+def _diagnostics(delivery_id: str) -> DeliveryDiagnostics:
+    return DeliveryDiagnostics.model_validate(
+        {
+            "delivery": {
+                "attempt": _attempt().model_dump(),
+                "delivery_id": delivery_id,
+            },
+            "timestamp_start": "2020-01-01T00:00:00Z",
+            "seal_digest": None,
+            "outcome": "infrastructure",
+            "cleanup": "closed",
+            "duration_seconds": 1.0,
+            "invocations": (),
+            "omitted_invocations": 0,
+            "phase": "execute",
+            "call_path": (),
+            "error": "operation failed",
+        }
+    )
+
+
+def test_failed_unit_exposes_its_worker_diagnostics(tmp_path: Path) -> None:
+    owner = _owner(tmp_path)
+    (handle,) = owner.handles
+    assert isinstance(handle, SchedulerAssignmentHandle)
+    assert handle.delivery_diagnostics() is None
+    expected = _diagnostics(uuid.uuid4().hex)
+    reply = AssignmentReply.failed(
+        _attempt(), RuntimeError("operation failed"), diagnostics=expected
+    )
+
+    with pytest.raises(Exception, match="operation failed"):
+        handle.receive(reply.model_dump_json())
+
+    assert handle.delivery_diagnostics() == expected
+
+
+def test_reply_for_another_attempt_leaves_no_diagnostics(tmp_path: Path) -> None:
+    owner = _owner(tmp_path)
+    (handle,) = owner.handles
+    assert isinstance(handle, SchedulerAssignmentHandle)
+    other = _attempt().model_copy(update={"attempt": 1})
+    diagnostics = _diagnostics(uuid.uuid4().hex)
+    delivery = diagnostics.delivery.model_copy(update={"attempt": other})
+    reply = AssignmentReply.failed(
+        other,
+        RuntimeError("operation failed"),
+        diagnostics=diagnostics.model_copy(update={"delivery": delivery}),
+    )
+
+    with pytest.raises(ValueError, match="attempt"):
+        handle.receive(reply.model_dump_json())
+
+    assert handle.delivery_diagnostics() is None
 
 
 def test_later_redelivery_success_preserves_prior_unknown(tmp_path: Path) -> None:

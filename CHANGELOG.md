@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Steps on SLURM can use configured calls: pass `called_operations` to
+  `runner.prepare` and to the pipeline step. Called operations run inside the
+  parent's job and cannot request GPUs.
+- `SlurmRunner` and `SlurmIntraRunner` make prepared `external_files` available to
+  jobs through the shared filesystem.
+- Artisan records the worker's delivery diagnostics for successful SLURM units. For a
+  failed unit it records only the error; see
+  [failure evidence](docs/slurm.md#failure-evidence).
 - `SlurmRunner` for Submitit-managed SLURM job arrays.
 - `SlurmIntraRunner` for bounded `srun` execution inside an allocation.
 - Unit, real-SLURM Docker, packaging, documentation, and release workflows.
@@ -18,6 +26,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The provider requires a current Artisan `main`, which passes creator workers their
+  own local paths instead of the pipeline store. Earlier Artisan versions no longer
+  work. Upgrade both packages in the controller and worker environments, then call
+  `runner.prepare` again.
+- Workers start from Artisan's shared dependency installation and its separate layer
+  for local packages. `prepare` removes environments unused for 14 days. The cache
+  filesystem must support `flock` between nodes to protect running jobs. See
+  [shared cache and file locks](docs/slurm.md#shared-cache-and-file-locks).
 - SLURM execution moved out of Artisan core into this optional provider.
 - Versions are derived from Git tags with hatch-vcs.
 - Scheduler arguments reject abbreviated forms of Artisan-managed resource and

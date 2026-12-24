@@ -65,6 +65,12 @@ software. Installed environments are managed targets: normal execution checks
 availability and compatibility without hashing every installed file. Do not
 modify installed packages in place.
 
+`prepare` also removes environments in the cache that nothing has used for 14 days,
+unless a running process holds them. On a cluster this depends on file locks that
+work between nodes. Check the
+[shared cache requirements](docs/slurm.md#shared-cache-and-file-locks) before
+using a cache from more than one node.
+
 Replace the example paths and account with your site settings. Application
 definitions must come from installed importable packages. For a curator,
 `runner.prepare_curator(operation_instance)` provides the same preparation path.
@@ -72,9 +78,15 @@ Pass the same explicit
 `application_modules` to preparation and pipeline creation when your application
 registers artifact types.
 
+The pipeline store, staging and working directories must be on filesystems mounted
+on the controller and compute nodes. Artisan does not accept object storage for them.
+
 `SlurmIntraRunner` accepts the same canonical environment and cache configuration
 inside an existing allocation. Supply an actual configured runner when resuming
 a run; its recorded name does not reconstruct software or scheduler settings.
+
+Steps can use [configured calls](docs/slurm.md#configured-calls) and prepared
+[external files](docs/slurm.md#external-files).
 
 ## Scheduling and cleanup
 

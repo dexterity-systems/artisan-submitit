@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from artisan.execution import CalledOperation
+from artisan.operations.examples import ConfiguredGenerator, DataGenerator
 from artisan.orchestration.runner_api import (
     LocalRunner,
     PreparedLocalBindings,
     RunnerResources,
+    compile_definition,
     merge_runner_resources,
 )
 
@@ -41,7 +45,7 @@ def test_resolution_preserves_measured_application_selection(
     monkeypatch.setattr(
         "artisan_submitit.runner.SchedulerSoftware.capture", lambda *_args: scheduler
     )
-    operation = Mock()
+    operation = Mock(called_operations=())
     resources = RunnerResources(cpus=2, memory_gb=3, gpus=0)
     software = getattr(_runner(), method)(
         operation, resources, application_modules=local.application_modules
@@ -147,7 +151,7 @@ def test_cpu_intra_dispatch_preserves_declared_node_selection(
     capture = Mock()
     monkeypatch.setattr("artisan_submitit.runner.SchedulerSoftware.capture", capture)
     resources = RunnerResources(gpus=0, extra=selection if step_extra else {})
-    software = getattr(runner, method)(Mock(), resources)
+    software = getattr(runner, method)(Mock(called_operations=()), resources)
     owner = Mock()
     monkeypatch.setattr("artisan_submitit.srun._SrunPack", owner)
     monkeypatch.setenv("SLURM_JOB_ID", "41")
@@ -180,7 +184,47 @@ def test_gpu_intra_preparation_keeps_node_selection_without_probing(
         getattr(self, resolve_method)(subject, options["runner_resources"])
 
     monkeypatch.setattr(LocalRunner, prepare_method, prepare)
-    getattr(runner, prepare_method)(Mock(), runner_resources=RunnerResources(gpus=2))
+    getattr(runner, prepare_method)(
+        Mock(called_operations=()), runner_resources=RunnerResources(gpus=2)
+    )
 
     probe.assert_not_called()
     assert runner.parameters == {"slurm_nodelist": "gpu-node"}
+
+
+def test_preparation_forwards_called_operations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    prepare = Mock()
+    monkeypatch.setattr(LocalRunner, "prepare", prepare)
+    selected = {"generator": CalledOperation(DataGenerator, {"count": 1})}
+
+    _runner().prepare(ConfiguredGenerator, called_operations=selected)
+
+    assert prepare.call_args.kwargs["called_operations"] == selected
+
+
+class _GPUGenerator(DataGenerator):
+    """A generator that asks for its own GPU."""
+
+    name = "gpu_generator"
+    runner_resources: RunnerResources = RunnerResources(gpus=1)
+
+
+@pytest.mark.parametrize("method", ["prepare", "resolve"])
+def test_called_operation_gpu_rejects_before_local_selection(
+    monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    local = Mock()
+    monkeypatch.setattr(LocalRunner, method, local)
+    selected = {"generator": CalledOperation(_GPUGenerator, {"count": 1})}
+    runner = _runner()
+    plan = compile_definition(ConfiguredGenerator, called_operations=selected)
+    call = (
+        partial(runner.prepare, ConfiguredGenerator, called_operations=selected)
+        if method == "prepare"
+        else partial(runner.resolve, plan, RunnerResources(gpus=1))
+    )
+    with pytest.raises(ValueError, match="GPUs to called operation 'generator'"):
+        call()
+    local.assert_not_called()

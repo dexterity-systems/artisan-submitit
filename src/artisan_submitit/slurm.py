@@ -13,10 +13,9 @@ from typing import TYPE_CHECKING, ClassVar, Literal
 from artisan.orchestration.runner_api import (
     AdmittedAssignment,
     AdmittedCurator,
-    AssignmentDispatch,
 )
 
-from artisan_submitit.calls import ProbeDispatch
+from artisan_submitit.calls import PackDispatch
 from artisan_submitit.control import PackRequest, ReadyRecord, write_once
 from artisan_submitit.gpu import GPUProbeSpec
 from artisan_submitit.launcher import bootstrap_command
@@ -51,7 +50,7 @@ class SlurmRunner(SchedulerRunner):
         self,
         assignments: Sequence[AdmittedAssignment] | AdmittedCurator | GPUProbeSpec,
         software: SlurmSoftware,
-        dispatch: AssignmentDispatch | ProbeDispatch,
+        dispatch: PackDispatch,
     ) -> PackOwner:
         parameters = {
             "slurm_partition": self.slurm_partition,
@@ -70,7 +69,7 @@ class _SubmititPack(PackOwner):
         self,
         assignments: Sequence[AdmittedAssignment] | AdmittedCurator | GPUProbeSpec,
         software: SlurmSoftware,
-        dispatch: AssignmentDispatch | ProbeDispatch,
+        dispatch: PackDispatch,
         root: Path,
         parameters: dict[str, object],
     ) -> None:
@@ -82,9 +81,8 @@ class _SubmititPack(PackOwner):
         verify_submitit_plugins()
         import submitit  # noqa: PLC0415
 
-        worker_python = self.software.local.worker.prefix / "bin/python"
         command = [
-            str(worker_python),
+            str(self.software.worker_python),
             "-I",
             str(self.software.bootstrap_script),
             "--pack",

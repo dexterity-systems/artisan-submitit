@@ -18,6 +18,7 @@ from artisan.orchestration.runner_api import (
     AssignmentReply,
     CommandOwnershipError,
     OwnershipState,
+    compile_definition,
 )
 from artisan.storage.cache.retained_lookup import lookup_assignment
 from artisan.storage.io.retained_seal import capture_retained_delivery
@@ -37,6 +38,7 @@ from .helpers import (
     APPLICATIONS,
     RESOURCES,
     assert_closed,
+    executions,
     pipeline,
     runner,
     wait_ready,
@@ -183,7 +185,7 @@ def test_queued_cancel_requires_positive_never_started_proof(
         assert observation.never_started, observation
         assert not tuple((pack / "entries").glob("*"))
         assert not (tmp_path / "queued-marker" / "ready.json").exists()
-        execution = queued.executions[0]
+        execution = executions(queued)[0]
         assert execution.results.outputs(execution.record.step_run_id) == ()
         (marker / "stop").touch()
         survived = running.result(timeout=60)
@@ -229,7 +231,7 @@ def test_expired_native_owner_deadline_retains_unknown_and_fences_retry(
         pack, ready = _pack(tmp_path)
         entries = tuple((pack / "entries").glob("*/identity.json"))
         assert len(entries) == 1
-        (handle,) = owner.executions[0].handles
+        (handle,) = executions(owner)[0].handles
         worker = handle.worker_owner
         assert worker is not None
         assert worker.ownership_state() == OwnershipState.PENDING
@@ -249,9 +251,9 @@ def test_expired_native_owner_deadline_retains_unknown_and_fences_retry(
         assert elapsed < 30
         assert result.cancellation_status == CancellationStatus.UNKNOWN, result
         assert owner.ownership_state() == OwnershipState.UNKNOWN
-        execution = owner.executions[0]
+        execution = executions(owner)[0]
         assert execution.results.outputs(execution.record.step_run_id) == ()
-        original = owner.committer.journal.state(
+        original = owner._committer.journal.state(
             execution.handles[0].attempt.assignment
         )
         assert original is not None
@@ -263,10 +265,10 @@ def test_expired_native_owner_deadline_retains_unknown_and_fences_retry(
             runner_resources=RESOURCES,
         )
         assert retried.status != StepStatus.SUCCEEDED
-        assert not owner.executions[-1].handles
-        assert not owner.executions[-1]._admissions
+        assert not executions(owner)[-1].handles
+        assert not executions(owner)[-1]._admissions
         assert (
-            owner.committer.journal.state(execution.handles[0].attempt.assignment)
+            owner._committer.journal.state(execution.handles[0].attempt.assignment)
             == original
         )
         _resume_rejected(owner, tmp_path)
@@ -457,7 +459,7 @@ def test_requeue_restores_payload_and_retains_first_entry_unknown(
         assert second_unit.entry == second
         assert second_unit.ownership == "closed"
         assert not second_unit.cancelled
-        execution = owner.executions[0]
+        execution = executions(owner)[0]
         receipt = AssignmentReply.model_validate_json(second_unit.reply).result(
             execution.handles[0].attempt
         )
@@ -465,17 +467,19 @@ def test_requeue_restores_payload_and_retains_first_entry_unknown(
         with capture_retained_delivery(
             receipt,
             {},
-            expected_recipe=execution.resolve_plan().recipe,
-            fs=owner.committer.fs,
+            expected_recipe=compile_definition(
+                ObservableWait, params={"marker_root": str(marker), "duration": 120}
+            ).recipe,
+            fs=owner._committer.fs,
         ):
             pass
         result = future.result(timeout=90)
         assert result.status == StepStatus.FAILED, result
         assert result.cancellation_status == CancellationStatus.UNKNOWN, result
         assert owner.ownership_state() == OwnershipState.UNKNOWN
-        execution = owner.executions[0]
+        execution = executions(owner)[0]
         assert execution.results.outputs(execution.record.step_run_id) == ()
-        state = owner.committer.journal.state(execution.handles[0].attempt.assignment)
+        state = owner._committer.journal.state(execution.handles[0].attempt.assignment)
         assert state is not None
         winner = state.winner.receipt if state.winner is not None else None
         if winner is not None:
@@ -492,10 +496,10 @@ def test_requeue_restores_payload_and_retains_first_entry_unknown(
             skip_cache=True,
         )
         assert retried.status == StepStatus.FAILED
-        assert not owner.executions[-1].handles
-        assert not owner.executions[-1]._admissions
+        assert not executions(owner)[-1].handles
+        assert not executions(owner)[-1]._admissions
         assert (
-            owner.committer.journal.state(execution.handles[0].attempt.assignment)
+            owner._committer.journal.state(execution.handles[0].attempt.assignment)
             == state
         )
         _resume_rejected(owner, tmp_path)

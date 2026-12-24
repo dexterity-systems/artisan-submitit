@@ -106,14 +106,14 @@ class ManagedWait(ObservableWait):
     """Run the same bounded authored body through the inherited command target."""
 
     name = "slurm_qualification_managed_wait"
-    execute_as_tool: ClassVar[bool] = True
+    run_function_as_command: ClassVar[bool] = True
 
 
 class PackedWait(OperationDefinition):
     """One metric input per admitted unit, with independently observable commands."""
 
     name = "slurm_qualification_packed_wait"
-    execute_as_tool: ClassVar[bool] = True
+    run_function_as_command: ClassVar[bool] = True
     cacheable: ClassVar[bool] = False
 
     class Params(BaseModel):
