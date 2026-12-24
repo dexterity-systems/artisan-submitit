@@ -6,6 +6,8 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
+from artisan.inspection import inspect_evidence
+from artisan.inspection.models import LogsResponse
 from artisan.operations.curator import Merge
 from artisan.operations.examples import DataGenerator, DataTransformer
 from artisan.orchestration import PipelineManager, StepDisposition, StepStatus
@@ -121,7 +123,7 @@ def test_configured_runner_resume_appends(tmp_path: Path) -> None:
     assert_closed(resumed)
 
 
-def test_closed_scientific_failure_keeps_error_without_core_log(tmp_path: Path) -> None:
+def test_closed_scientific_failure_keeps_error_and_log(tmp_path: Path) -> None:
     from slurm_qualification_app import ObservableWait
 
     with pipeline(tmp_path, runner(tmp_path, "sbatch")) as owner:
@@ -137,8 +139,18 @@ def test_closed_scientific_failure_keeps_error_without_core_log(tmp_path: Path) 
     )
     assert failures.height == 1
     assert "intentional scheduler operation failure" in failures["error"][0]
-    # Core's inert-call handle discards a failed reply's diagnostics, the log's source.
-    assert failures["log"][0] is None
+    assert failures["log"][0] is not None
+    log = inspect_evidence(
+        "get_step_logs",
+        {
+            "pipeline_run_id": owner.config.pipeline_run_id,
+            "step_name": result.step_name,
+            "tail_lines": 200,
+        },
+        delta_root=str(tmp_path / "delta"),
+    )
+    assert isinstance(log, LogsResponse)
+    assert "intentional scheduler operation failure" in "\n".join(log.lines)
 
 
 def test_running_cancel_preserves_independent_worker(tmp_path: Path) -> None:

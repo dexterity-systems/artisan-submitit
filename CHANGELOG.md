@@ -14,8 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   parent's job and cannot request GPUs.
 - `SlurmRunner` and `SlurmIntraRunner` make prepared `external_files` available to
   jobs through the shared filesystem.
-- Artisan records the worker's delivery diagnostics for successful SLURM units. For a
-  failed unit it records only the error; see
+- Artisan records the worker's log, tool output, and command records for successful
+  SLURM units and for units whose operation failed. See
   [failure evidence](docs/slurm.md#failure-evidence).
 - `SlurmRunner` for Submitit-managed SLURM job arrays.
 - `SlurmIntraRunner` for bounded `srun` execution inside an allocation.
