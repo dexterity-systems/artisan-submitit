@@ -30,6 +30,7 @@ from .helpers import (
     APPLICATIONS,
     RESOURCES,
     assert_closed,
+    executions,
     pipeline,
     runner,
     wait_ready,
@@ -54,7 +55,7 @@ def _runner(root: Path) -> SlurmRunner | SlurmIntraRunner:
 
 
 def _outputs(owner: PipelineManager, step_id: str) -> tuple[AcceptedArtifact, ...]:
-    (role,) = read_current_step_outputs(owner.committer, step_id)
+    (role,) = read_current_step_outputs(owner._committer, step_id)
     return role.occurrences
 
 
@@ -124,7 +125,7 @@ def test_gpu_kernel_activation_and_current_probe_cache(
         assert first.step_run_id is not None
         outputs = _outputs(owner, first.step_run_id)
         assert len(outputs) == 2
-        handles = owner.executions[-1].handles
+        handles = executions(owner)[-1].handles
         assert len(handles) == 2
         assert handles[0].worker_owner is handles[1].worker_owner
         assert all(isinstance(item.artifact, MetricArtifact) for item in outputs)
@@ -158,7 +159,7 @@ def test_gpu_kernel_activation_and_current_probe_cache(
         cached = owner.run(definition, **arguments)
         assert cached.status == StepStatus.SUCCEEDED, cached.error
         assert cached.disposition == StepDisposition.CACHE_HIT
-        assert not owner.executions[-1].handles
+        assert not executions(owner)[-1].handles
         _fresh_probe(selected.log_folder, before)
         assert cached.step_run_id is not None
         reused = _outputs(owner, cached.step_run_id)
@@ -256,7 +257,7 @@ def test_gpu_changed_profile_rejects_before_science(
         assert result.status == StepStatus.FAILED
         assert "GPU software changed" in result.error
         assert result.step_run_id is not None
-        assert read_current_step_outputs(owner.committer, result.step_run_id) == ()
+        assert read_current_step_outputs(owner._committer, result.step_run_id) == ()
     assert_closed(owner)
     assert len(observed) == 1
     assert not tuple((tmp_path / "working").rglob("source.json"))
@@ -355,6 +356,6 @@ def test_gpu_unit_cancel_and_typed_literal_injections(tmp_path: Path) -> None:
             selected=selected,
         )
     assert_closed(owner)
-    assert proof["ownership"] == ["closed"]
+    assert proof["ownership"] == "closed"
     assert not tuple(tmp_path.rglob("should-not-exist"))
     (tmp_path / "gpu-unit-cancel.json").write_text(json.dumps(proof, indent=2) + "\n")

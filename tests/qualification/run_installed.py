@@ -192,9 +192,9 @@ def main() -> None:
         expected_cases = (
             1
             if args.scenario == "unit-cancellation"
-            else 4
+            else 6
             if args.mode == "sbatch"
-            else 2
+            else 4
         )
     report: dict[str, object] = {
         "mode": args.mode,

@@ -1,4 +1,4 @@
-"""Direct provider unit cancellation through real current admission and seals."""
+"""Public unit cancellation through a real shared scheduler worker."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ def test_unit_cancellation_keeps_shared_worker_and_surviving_receipt(
     ) as owner:
         receipt = qualify(owner, tmp_path / "markers")
     assert_closed(owner)
-    assert receipt["ownership"] == ["closed"]
+    assert receipt["ownership"] == "closed"
     (tmp_path / "unit-cancellation.json").write_text(
         json.dumps(receipt, indent=2) + "\n"
     )

@@ -19,8 +19,13 @@ from artisan.utils.configuration_secrets import COMMAND_ATTACHMENT_ENV
 def main() -> None:
     for name in COMMAND_ATTACHMENT_ENV:
         os.environ.pop(name, None)
+    from artisan.execution import CalledOperation
     from artisan.operations.curator import Merge
-    from artisan.operations.examples import DataGenerator, DataTransformer
+    from artisan.operations.examples import (
+        ConfiguredGenerator,
+        DataGenerator,
+        DataTransformer,
+    )
     from artisan.orchestration.runner_api import (
         RunnerResources,
         compile_definition,
@@ -90,6 +95,11 @@ def main() -> None:
         )
         assert software.software_cacheable
         resolved[operation.__name__] = software.software_digest
+    runner.prepare(
+        ConfiguredGenerator,
+        called_operations={"generator": CalledOperation(DataGenerator, {"count": 1})},
+        application_modules=applications,
+    )
     runner.prepare_curator(Merge(), application_modules=applications)
     curator = runner.resolve_curator(
         Merge(), resources, application_modules=applications

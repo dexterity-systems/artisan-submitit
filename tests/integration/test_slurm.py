@@ -19,8 +19,11 @@ from .helpers import (
     RESOURCES,
     assert_closed,
     cancelled_worker_keeps_sibling,
+    configured_calls,
+    executions,
     pipeline,
     runner,
+    worker_locks_environment,
 )
 
 pytestmark = [pytest.mark.integration, pytest.mark.slurm, pytest.mark.timeout(600)]
@@ -46,7 +49,7 @@ def test_ordered_packs_curator_and_cache(tmp_path: Path) -> None:
         transformed = owner.run(DataTransformer, **arguments)
         assert transformed.status == StepStatus.SUCCEEDED, transformed.error
         assert transformed.succeeded_count == 5
-        handles = owner.executions[-1].handles
+        handles = executions(owner)[-1].handles
         assert len(handles) == 5
         assert sorted(
             Counter(id(handle.worker_owner) for handle in handles).values()
@@ -57,7 +60,7 @@ def test_ordered_packs_curator_and_cache(tmp_path: Path) -> None:
         ]
         cached = owner.run(DataTransformer, **arguments)
         assert cached.disposition == StepDisposition.CACHE_HIT, cached.error
-        assert not owner.executions[-1].handles
+        assert not executions(owner)[-1].handles
         merged = owner.run(
             Merge,
             inputs={
@@ -79,7 +82,7 @@ def test_ordered_packs_curator_and_cache(tmp_path: Path) -> None:
         assert transformed.step_run_id is not None
         assert cached.step_run_id is not None
         originals, reused = (
-            read_current_step_outputs(owner.committer, step_id)
+            read_current_step_outputs(owner._committer, step_id)
             for step_id in (transformed.step_run_id, cached.step_run_id)
         )
         assert tuple(role.role for role in originals) == tuple(
@@ -152,3 +155,11 @@ def test_closed_scientific_failure_keeps_error_and_log(tmp_path: Path) -> None:
 
 def test_running_cancel_preserves_independent_worker(tmp_path: Path) -> None:
     cancelled_worker_keeps_sibling(tmp_path, "sbatch")
+
+
+def test_configured_calls_run_in_the_scheduled_worker(tmp_path: Path) -> None:
+    configured_calls(tmp_path, "sbatch")
+
+
+def test_worker_locks_its_environment_against_cleanup(tmp_path: Path) -> None:
+    worker_locks_environment(tmp_path, "sbatch")
