@@ -104,7 +104,7 @@ class _SrunPack(PackOwner):
                 self.software,
                 self.directory,
                 [
-                    str(self.software.local.worker.prefix / "bin/python"),
+                    str(self.software.worker_python),
                     "-I",
                     str(self.software.bootstrap_script),
                     "--pack",

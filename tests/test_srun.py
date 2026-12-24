@@ -8,12 +8,13 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from prepared import install_bootstrap, install_worker, slurm_software
 
 from artisan_submitit.control import EntryIdentity
 from artisan_submitit.srun import _SrunPack
 
 
-def _pack(tmp_path: Path) -> _SrunPack:
+def _pack(tmp_path: Path, *, layered: bool = False) -> _SrunPack:
     pack = object.__new__(_SrunPack)
     pack.directory = tmp_path / ("a" * 32)
     pack.directory.mkdir()
@@ -23,6 +24,9 @@ def _pack(tmp_path: Path) -> _SrunPack:
     pack.process = None
     pack._submission_started = False
     pack.assignments = ()
+    worker = install_worker(tmp_path, layered=layered)
+    install_bootstrap(worker.executable_directories[0].parent)
+    software = slurm_software(worker, scheduler=Mock())
     pack.software = SimpleNamespace(
         gpu=None,
         scheduler=SimpleNamespace(
@@ -31,19 +35,26 @@ def _pack(tmp_path: Path) -> _SrunPack:
             bootstrap_shell=SimpleNamespace(path=Path("/bin/bash")),
         ),
         local=SimpleNamespace(
-            worker=SimpleNamespace(prefix=tmp_path / "worker"),
+            worker=worker,
             system_env=Path("/usr/bin/env"),
         ),
-        bootstrap_script=tmp_path / "worker/bootstrap.py",
+        worker_python=software.worker_python,
+        bootstrap_script=software.bootstrap_script,
         resources=SimpleNamespace(time_limit="00:10:00", cpus=2, memory_gb=4, gpus=0),
     )
     return pack
 
 
+@pytest.mark.parametrize(
+    ("layered", "environment"), [(False, "worker"), (True, "code")]
+)
 def test_command_preserves_exact_allocation_and_single_process(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    layered: bool,
+    environment: str,
 ) -> None:
-    pack = _pack(tmp_path)
+    pack = _pack(tmp_path, layered=layered)
     popen = Mock(return_value=Mock(poll=lambda: None))
     monkeypatch.setattr("artisan_submitit.srun.subprocess.Popen", popen)
     request = SimpleNamespace(pack_id=pack.directory.name, digest="b" * 64)
@@ -61,7 +72,9 @@ def test_command_preserves_exact_allocation_and_single_process(
     assert "--gres=none" in command
     assert "--gpus=0" in command
     assert command[command.index("--pack-sha256") + 1] == request.digest
-    assert str(pack.software.bootstrap_script) in command
+    script = command.index(str(pack.software.bootstrap_script))
+    interpreter = str(tmp_path / environment / "bin/python")
+    assert command[script - 2 : script] == [interpreter, "-I"]
     assert popen.call_args.kwargs["start_new_session"]
     assert pack.scheduler_id() is None
     assert not pack.transport_closed()

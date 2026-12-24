@@ -10,7 +10,8 @@ from types import SimpleNamespace
 from typing import cast
 
 import pytest
-from artisan.orchestration.runner_api import LocalWorkerProfile, PreparedLocalBindings
+from artisan.orchestration.runner_api import LocalWorkerProfile
+from prepared import BOOTSTRAP, install_bootstrap, install_worker, slurm_software
 
 from artisan_submitit import bootstrap
 from artisan_submitit.control import PackRequest, ReadyRecord, write_once
@@ -221,43 +222,49 @@ def test_srun_affinity_and_logging_arguments_remain_literal() -> None:
     assert validate_srun_arguments(arguments) == tuple(arguments)
 
 
-@pytest.fixture
-def prepared_software(tmp_path: Path) -> SlurmSoftware:
+@pytest.fixture(params=[False, True], ids=["single-prefix", "layered"])
+def prepared_software(tmp_path: Path, request: pytest.FixtureRequest) -> SlurmSoftware:
     from unittest.mock import Mock
 
-    from artisan.orchestration.runner_api import PreparedNativeEnvironment
-
-    worker = Mock(spec=PreparedNativeEnvironment)
-    worker.prefix = tmp_path / "worker"
-    script = (
-        worker.prefix / "lib/python3.12/site-packages/artisan_submitit/bootstrap.py"
-    )
-    script.parent.mkdir(parents=True)
-    script.write_text("# installed provider bootstrap\n")
-    local = SimpleNamespace(
-        worker_is_observed=False,
-        native_gpu=None,
-        worker=worker,
-        compatibility=SimpleNamespace(
-            python_version="3.12.12",
-            packages=(SimpleNamespace(name="artisan-submitit"),),
-        ),
-    )
-    return SlurmSoftware(cast(PreparedLocalBindings, local), Mock(), "{}")
+    worker = install_worker(tmp_path, layered=request.param)
+    install_bootstrap(worker.executable_directories[0].parent)
+    return slurm_software(worker, scheduler=Mock())
 
 
 def test_bootstrap_reuses_installed_path_without_reading_payload(
     prepared_software: SlurmSoftware, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    script = (
-        prepared_software.local.worker.prefix
-        / "lib/python3.12/site-packages/artisan_submitit/bootstrap.py"
-    )
+    directories = prepared_software.local.worker.executable_directories
+    script = directories[0].parent / BOOTSTRAP
     script.write_text("# manual installed-file edits are not audited\n")
     monkeypatch.setattr(
         Path, "open", lambda *_args, **_kwargs: pytest.fail("Installed payload read")
     )
     assert prepared_software.bootstrap_script == script
+
+
+@pytest.mark.parametrize("layered", [False, True])
+def test_bootstrap_is_found_in_the_dependency_prefix(
+    tmp_path: Path, layered: bool
+) -> None:
+    from unittest.mock import Mock
+
+    worker = install_worker(tmp_path, layered=layered)
+    script = install_bootstrap(worker.prefix)
+    assert slurm_software(worker, scheduler=Mock()).bootstrap_script == script
+
+
+@pytest.mark.parametrize(
+    ("layered", "environment"), [(False, "worker"), (True, "code")]
+)
+def test_worker_python_is_the_unresolved_local_code_interpreter(
+    tmp_path: Path, layered: bool, environment: str
+) -> None:
+    from unittest.mock import Mock
+
+    worker = install_worker(tmp_path, layered=layered)
+    software = slurm_software(worker, scheduler=Mock())
+    assert software.worker_python == tmp_path / environment / "bin/python"
 
 
 def test_bootstrap_requires_provider_package_metadata(
@@ -278,8 +285,24 @@ def test_bootstrap_requires_an_available_in_prefix_file(
         outside = tmp_path / "outside.py"
         outside.write_text("# outside prepared installation\n")
         script.symlink_to(outside)
-    with pytest.raises(ValueError, match="in-prefix provider bootstrap"):
+    with pytest.raises(ValueError, match="provider bootstrap inside"):
         _ = prepared_software.bootstrap_script
+
+
+def test_escaping_local_bootstrap_does_not_fall_back_to_the_prefix(
+    tmp_path: Path,
+) -> None:
+    from unittest.mock import Mock
+
+    worker = install_worker(tmp_path, layered=True)
+    install_bootstrap(worker.prefix)
+    script = install_bootstrap(worker.executable_directories[0].parent)
+    outside = tmp_path / "outside.py"
+    outside.write_text("# outside prepared installation\n")
+    script.unlink()
+    script.symlink_to(outside)
+    with pytest.raises(ValueError, match="provider bootstrap inside"):
+        _ = slurm_software(worker, scheduler=Mock()).bootstrap_script
 
 
 def test_replacing_both_outer_payload_and_adjacent_receipt_still_rejects(

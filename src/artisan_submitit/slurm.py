@@ -82,9 +82,8 @@ class _SubmititPack(PackOwner):
         verify_submitit_plugins()
         import submitit  # noqa: PLC0415
 
-        worker_python = self.software.local.worker.prefix / "bin/python"
         command = [
-            str(worker_python),
+            str(self.software.worker_python),
             "-I",
             str(self.software.bootstrap_script),
             "--pack",
