@@ -21,6 +21,12 @@ already use the retained store format. Operations and pipelines share the new
 prepared targets, and normal execution does not audit arbitrary in-place edits
 to installed packages.
 
+Upgrade Artisan and the provider together, both in the controller and in the worker
+environment. An Artisan that shares installed dependencies between environments
+stores them in a new layout, so call `runner.prepare(...)` again after upgrading.
+Later calls to `prepare` remove environments unused for 14 days; see the
+[shared cache requirements](slurm.md#shared-cache-and-file-locks).
+
 Operations and composites share `pipeline.run(operation, ...)` and
 `pipeline.submit(operation, ...)`. Top-level curators run in the selected worker.
 When preparing through a curator, pass its actual instance to `prepare_curator`.

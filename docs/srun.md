@@ -25,6 +25,10 @@ extras are bounded `srun_args` and a concrete `slurm_nodelist` matching the
 allocation. Placement policy belongs to `salloc`/`sbatch`. Arguments that replace
 resources, topology, allocation identity or synchronous ownership are rejected.
 
+[Configured calls](slurm.md#configured-calls), [external files](slurm.md#external-files)
+and the [shared cache requirements](slurm.md#shared-cache-and-file-locks) are the same
+as for queued execution.
+
 Cancellation requests per-unit cleanup before closing the shared worker.
 Fallback signals target only an observed numeric `job.step` and the retained
 local launcher. Without a step identity, the provider can stop its own launcher

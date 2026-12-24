@@ -40,6 +40,70 @@ Leave the controller runtime's `gpu_devices` unset so only the fresh allocation
 supplies devices. Docker GPU tools remain rejected. Qualify actual SIF mounts
 and device visibility on your site before relying on this runtime combination.
 
+## Configured calls
+
+Pass the same `called_operations` mapping to `runner.prepare` and to the pipeline
+step. A called operation runs inside the parent's job: in the worker process when it
+uses the worker environment, and otherwise in a separate process on the same node.
+It never submits another job.
+
+```python
+# Continue with the prepared runner and pipeline from the README.
+from artisan.execution import CalledOperation
+from artisan.operations.examples import ConfiguredGenerator
+
+selected = {"generator": CalledOperation(DataGenerator, {"count": 1})}
+runner.prepare(ConfiguredGenerator, called_operations=selected)
+step = pipeline.run(ConfiguredGenerator, called_operations=selected)
+assert step.status == StepStatus.SUCCEEDED, step.error
+```
+
+Called operations that request GPUs are rejected, even when the parent step has GPUs.
+Artisan selects their devices where the pipeline runs, which is not the compute node.
+Request CPU and memory for the calls on the parent step.
+
+## External files
+
+Give the runner prepared installations with `external_files`, keyed by artifact ID, as
+for Artisan's `LocalRunner`. The installation must be mounted at the same absolute
+path on the compute nodes. The job reads it in place and does not copy it.
+
+## Shared cache and file locks
+
+The cache holds two kinds of directory. `deps/` has installed dependencies, which
+environments with the same locked dependencies share. `targets/` has a small Python
+layer for each version of your local packages. After a code change, `prepare` builds
+only the layer.
+
+`prepare` and `prepare_curator` then remove environments that nothing has used for
+14 days, including those that other projects prepared in the same cache. A process
+that uses an environment holds a shared `flock` on it, and cleanup skips a locked
+environment. The controller holds the lock while a job waits in the queue. On the
+compute node, the job's bootstrap and worker processes hold it until they exit.
+
+This protection needs a filesystem where `flock` works between nodes. Some mounts
+keep these locks on one node, for example Lustre with `localflock` or NFS with
+`local_lock=flock` or `nolock`. A cleanup on another node cannot see a lock on such
+a mount. Test the cache directory with two nodes:
+
+```bash
+touch /shared/artisan/prepared/flock-test
+srun --nodes=1 flock --shared /shared/artisan/prepared/flock-test sleep 60 &
+# Once the job runs, this must fail from a different node:
+flock --exclusive --nonblock /shared/artisan/prepared/flock-test true
+```
+
+If the last command succeeds while the job runs, call `prepare` only when no jobs
+use the cache, or give each project its own cache. If `flock` reports an error, the
+filesystem does not support it and workers cannot start from that cache.
+
+## Failure evidence
+
+`inspect_failures` reports the error and traceback of a failed SLURM unit. Its `log`
+column is empty, and the unit's tool output and command records are not kept. Artisan's
+packed worker launcher does not return them to the provider for a failed unit.
+Successful units keep their diagnostics.
+
 ## Ownership evidence
 
 The provider binds the exact Submitit payload digest before `sbatch`; bootstrap
