@@ -15,10 +15,9 @@ from typing import ClassVar, Literal
 from artisan.orchestration.runner_api import (
     AdmittedAssignment,
     AdmittedCurator,
-    AssignmentDispatch,
 )
 
-from artisan_submitit.calls import ProbeDispatch
+from artisan_submitit.calls import PackDispatch
 from artisan_submitit.control import EntryIdentity, PackRequest
 from artisan_submitit.gpu import GPUProbeSpec, concrete_node
 from artisan_submitit.launcher import bootstrap_command
@@ -39,7 +38,7 @@ class SlurmIntraRunner(SchedulerRunner):
         self,
         assignments: Sequence[AdmittedAssignment] | AdmittedCurator | GPUProbeSpec,
         software: SlurmSoftware,
-        dispatch: AssignmentDispatch | ProbeDispatch,
+        dispatch: PackDispatch,
     ) -> PackOwner:
         allocation = os.environ.get("SLURM_JOB_ID", "")
         if not allocation.isdecimal():
@@ -68,7 +67,7 @@ class _SrunPack(PackOwner):
         self,
         assignments: Sequence[AdmittedAssignment] | AdmittedCurator | GPUProbeSpec,
         software: SlurmSoftware,
-        dispatch: AssignmentDispatch | ProbeDispatch,
+        dispatch: PackDispatch,
         root: Path,
         allocation: str,
         arguments: list[str],

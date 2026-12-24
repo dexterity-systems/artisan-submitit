@@ -9,6 +9,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import ClassVar, Literal, cast
 
+from artisan.execution import CalledOperation
 from artisan.orchestration.runner_api import (
     AdmittedAssignment,
     AdmittedCurator,
@@ -19,6 +20,7 @@ from artisan.orchestration.runner_api import (
     CancellationAcknowledgement,
     CancellationStatus,
     CompiledPlan,
+    CuratorDispatch,
     CuratorHandle,
     CuratorLaunchError,
     Definition,
@@ -28,9 +30,11 @@ from artisan.orchestration.runner_api import (
     Parameters,
     PreparedLocalBindings,
     RunnerResources,
+    compile_definition,
+    merge_runner_resources,
 )
 
-from artisan_submitit.calls import ProbeDispatch
+from artisan_submitit.calls import PackDispatch, ProbeDispatch
 from artisan_submitit.gpu import (
     GPUProbeSpec,
     ScheduledGPUProfile,
@@ -95,15 +99,23 @@ class SchedulerRunner(LocalRunner):
         definition: Definition,
         *,
         params: Parameters = None,
+        called_operations: Mapping[str, CalledOperation] | None = None,
         runner_resources: RunnerResources | None = None,
         application_modules: tuple[str, ...] = (),
     ) -> None:
+        if called_operations:
+            _reject_gpu_callbacks(
+                compile_definition(
+                    definition, params=params, called_operations=called_operations
+                )
+            )
         resources = _local_resources(
             runner_resources or RunnerResources.model_validate({})
         )
         super().prepare(
             definition,
             params=params,
+            called_operations=called_operations,
             runner_resources=resources,
             application_modules=application_modules,
         )
@@ -131,6 +143,7 @@ class SchedulerRunner(LocalRunner):
         application_modules: tuple[str, ...] = (),
     ) -> SlurmSoftware:
         _validate_parameters({**self.parameters, **runner_resources.extra})
+        _reject_gpu_callbacks(plan)
         local = super().resolve(
             plan,
             _local_resources(runner_resources),
@@ -289,7 +302,7 @@ class SchedulerRunner(LocalRunner):
         curator: AdmittedCurator,
         *,
         software: AssignmentSoftware,
-        dispatch: AssignmentDispatch,
+        dispatch: CuratorDispatch,
     ) -> CuratorHandle:
         selected = self._software(software)
         selected.verify_controller()
@@ -319,7 +332,7 @@ class SchedulerRunner(LocalRunner):
         self,
         assignments: Sequence[AdmittedAssignment] | AdmittedCurator | GPUProbeSpec,
         software: SlurmSoftware,
-        dispatch: AssignmentDispatch | ProbeDispatch,
+        dispatch: PackDispatch,
     ) -> PackOwner:
         raise NotImplementedError
 
@@ -327,6 +340,17 @@ class SchedulerRunner(LocalRunner):
 def _local_resources(resources: RunnerResources) -> RunnerResources:
     # Canonical preparation never observes devices on the controller/login node.
     return resources.model_copy(update={"gpus": 0, "extra": {}})
+
+
+def _reject_gpu_callbacks(plan: CompiledPlan) -> None:
+    """Refuse callback GPUs, which core would select from the submitting node."""
+    for item in plan.called_operations:
+        resources = merge_runner_resources(
+            item.default_resources, item.runner_resources
+        )
+        if resources.gpus:
+            msg = f"SLURM steps cannot give GPUs to called operation {item.contract.key!r}"
+            raise ValueError(msg)
 
 
 def _validate_parameters(parameters: Mapping[str, object]) -> None:

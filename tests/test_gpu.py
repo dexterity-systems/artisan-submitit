@@ -126,7 +126,9 @@ def test_resolution_never_measures_login_gpu(
     monkeypatch.setattr(SchedulerRunner, "_measure_gpu", measured)
     runner = _runner()
     object.__setattr__(runner, "parameters", {"slurm_nodelist": "gpu-node"})
-    result = getattr(runner, method)(Mock(), RunnerResources(gpus=1))
+    result = getattr(runner, method)(
+        Mock(called_operations=()), RunnerResources(gpus=1)
+    )
     assert resolve.call_args.args[1].gpus == 0
     assert measured.call_args.args[0] == GPUProbeSpec(node="gpu-node", device_count=1)
     assert measured.call_args.kwargs == {"curator": curator}
@@ -600,10 +602,8 @@ def sif(tmp_path: Path) -> SIFProbeSpec:
                     "source": {
                         "manifest_name": "pixi.toml",
                         "name": "tool",
-                        "files": [
-                            {"path": "pixi.lock", "sha256": "6" * 64},
-                            {"path": "pixi.toml", "sha256": "7" * 64},
-                        ],
+                        "selected_manifest_sha256": "7" * 64,
+                        "selected_lock_sha256": "6" * 64,
                     },
                     "platform": "linux-64",
                     "workspace": "/opt/artisan/environment",
@@ -788,7 +788,7 @@ def test_sif_resolution_uses_closed_scheduled_profile(
     monkeypatch.setattr(SchedulerRunner, "_measure_gpu", measure)
     runner = _runner()
     object.__setattr__(runner, "parameters", {"slurm_nodelist": "gpu-node"})
-    software = runner.resolve(Mock(), RunnerResources(gpus=1))
+    software = runner.resolve(Mock(called_operations=()), RunnerResources(gpus=1))
     assert software.gpu == measured
     assert measure.call_args.args[0].sif == sif
     assert local.native_gpu is None

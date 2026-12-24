@@ -11,16 +11,18 @@ import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Literal, Self
+from typing import ClassVar, Literal, Self
 
 from artisan.orchestration.runner_api import (
     Assignment,
     CompiledPlan,
     ContainerLauncherIdentity,
     ExecuteAdapter,
+    ExternalAccessMount,
     NativeGPUAllocation,
     PreparedAssignmentSoftware,
     PreparedCuratorSoftware,
+    PreparedExternalFiles,
     PreparedLocalBindings,
     PreparedNativeEnvironment,
     RunnerResources,
@@ -168,6 +170,7 @@ def verify_submitit_plugins() -> None:
 class SlurmSoftware(PreparedAssignmentSoftware, PreparedCuratorSoftware):
     """Add scheduler identity without replacing scientific or local-launch evidence."""
 
+    supports_configured_calls: ClassVar[bool] = True
     local: PreparedLocalBindings
     scheduler: SchedulerSoftware
     resources_json: str
@@ -197,6 +200,19 @@ class SlurmSoftware(PreparedAssignmentSoftware, PreparedCuratorSoftware):
     @property
     def application_modules(self) -> tuple[str, ...]:
         return self.local.application_modules
+
+    @property
+    def external_files(self) -> Mapping[str, PreparedExternalFiles]:
+        """Expose the runner's external installations, shared with compute nodes."""
+        return self.local.external_files
+
+    @property
+    def external_provider(self) -> Literal["local"]:
+        return self.local.external_provider
+
+    @property
+    def external_mounts(self) -> tuple[ExternalAccessMount, ...]:
+        return self.local.external_mounts
 
     @property
     def _prepared_worker(self) -> PreparedNativeEnvironment:
