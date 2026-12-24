@@ -104,6 +104,10 @@ failed, and its `log` column contains the unit's log with any tool output. Comma
 records are kept too. A unit that is cancelled, or whose worker process or job dies,
 has an error but no log.
 
+Artisan redacts the values of environment variables passed to a unit, and these include
+SLURM's own, such as the rank and task count. A short value such as `0` or `1` is replaced
+wherever it appears, so some digits in paths and line numbers read `<redacted>`.
+
 ## Ownership evidence
 
 The provider binds the exact Submitit payload digest before `sbatch`; bootstrap
