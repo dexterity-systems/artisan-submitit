@@ -22,6 +22,7 @@ from pathlib import Path
 
 from artisan.orchestration.runner_api import (
     PreparedNativeEnvironment,
+    native_executable,
     verify_native_environment,
     verify_wheel_installation,
 )
@@ -190,7 +191,7 @@ def prepare(args: argparse.Namespace) -> dict[str, object]:
         args.builder_binding.read_bytes()
     )
     verify_native_environment(builder)
-    builder_python = builder.prefix / "bin/python"
+    builder_python = native_executable(builder, "python")
     destination = args.destination.resolve()
     destination.mkdir(parents=True, exist_ok=False)
     wheels = destination / "wheels"
