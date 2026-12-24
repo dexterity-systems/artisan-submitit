@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
@@ -9,6 +10,7 @@ from unittest.mock import Mock
 
 import pytest
 from artisan.orchestration.runner_api import (
+    AssignmentReply,
     AssignmentReplyContext,
     CommandOwnershipError,
     LocalPackStartupError,
@@ -17,7 +19,7 @@ from artisan.orchestration.runner_api import (
 
 from artisan_submitit.control import EntryEvidence, EntryIdentity, UnitEvidence
 from artisan_submitit.worker import _collect, run_worker_pack
-from tests.test_prepared_transport import _attempt
+from tests.test_prepared_transport import _attempt, _diagnostics
 
 
 class _Request(SimpleNamespace):
@@ -74,6 +76,27 @@ def test_unknown_reply_retains_scratch_even_when_owner_claims_closed(
         ).ownership
         == "unknown"
     )
+
+
+@pytest.mark.parametrize(
+    ("error", "kept"),
+    [
+        (RuntimeError("operation failed"), True),
+        (CommandOwnershipError("unknown descendants"), False),
+    ],
+)
+def test_failed_unit_reply_keeps_only_diagnostics_of_its_failure(
+    tmp_path: Path, error: Exception, kept: bool
+) -> None:
+    diagnostics = _diagnostics(uuid.uuid4().hex)
+    handle = Mock(done=lambda: True, ownership_state=lambda: OwnershipState.CLOSED)
+    handle.result.side_effect = error
+    handle.delivery_diagnostics.return_value = diagnostics
+    owner = Mock(ownership_state=lambda: OwnershipState.CLOSED)
+    _collect(tmp_path, tmp_path, _identity(), _request(tmp_path), (handle,), (owner,))
+    evidence = UnitEvidence.model_validate_json((tmp_path / "unit-0.json").read_bytes())
+    reply = AssignmentReply.model_validate_json(evidence.reply)
+    assert reply.diagnostics == (diagnostics if kept else None)
 
 
 def test_unit_cancel_does_not_kill_shared_owner_or_sibling(tmp_path: Path) -> None:

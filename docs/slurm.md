@@ -99,10 +99,14 @@ filesystem does not support it and workers cannot start from that cache.
 
 ## Failure evidence
 
-`inspect_failures` reports the error and traceback of a failed SLURM unit. Its `log`
-column is empty, and the unit's tool output and command records are not kept. Artisan's
-packed worker launcher does not return them to the provider for a failed unit.
-Successful units keep their diagnostics.
+`inspect_failures` reports the error and traceback of a SLURM unit whose operation
+failed, and its `log` column contains the unit's log with any tool output. Command
+records are kept too. A unit that is cancelled, or whose worker process or job dies,
+has an error but no log.
+
+Artisan redacts the values of environment variables passed to a unit, and these include
+SLURM's own, such as the rank and task count. A short value such as `0` or `1` is replaced
+wherever it appears, so some digits in paths and line numbers read `<redacted>`.
 
 ## Ownership evidence
 

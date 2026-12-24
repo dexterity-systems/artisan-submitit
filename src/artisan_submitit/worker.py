@@ -9,7 +9,7 @@ import time
 from concurrent.futures import CancelledError
 from dataclasses import replace
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from artisan.orchestration.runner_api import (
     AssignmentReply,
@@ -23,6 +23,7 @@ from artisan.orchestration.runner_api import (
     OwnershipState,
     WorkerOwner,
     launch_inert_calls,
+    matching_failure_diagnostics,
 )
 
 from artisan_submitit.control import (
@@ -40,6 +41,9 @@ from artisan_submitit.gpu import (
 )
 from artisan_submitit.launcher import ALLOCATION_VARIABLES
 
+if TYPE_CHECKING:
+    from artisan.schemas.execution.delivery_diagnostics import DeliveryDiagnostics
+
 _CLEANUP_SECONDS = 8.0
 _TERMINATION_RESERVE_SECONDS = 2.0
 
@@ -48,12 +52,15 @@ class _CallHandle(Protocol):
     @property
     def worker_owner(self) -> WorkerOwner | None: ...
     def result(self, timeout: float | None = None) -> bytes: ...
+    def delivery_diagnostics(self) -> DeliveryDiagnostics | None: ...
     def done(self) -> bool: ...
     def cancel(self) -> CancellationAcknowledgement: ...
     def ownership_state(self) -> OwnershipState: ...
 
 
-def _failure_reply(request: PackRequest, index: int, error: Exception) -> str:
+def _failure_reply(
+    request: PackRequest, index: int, error: Exception, handle: _CallHandle | None
+) -> str:
     if request.probe is not None:
         return GPUProbeReply(
             kind="failure", error=str(error) or type(error).__name__
@@ -62,7 +69,14 @@ def _failure_reply(request: PackRequest, index: int, error: Exception) -> str:
     if json.loads(encoded)["domain"] == "assignment":
         context = AssignmentReplyContext.model_validate_json(encoded)
         return AssignmentReply.failed(
-            context.attempt, error, sensitive_values=context.sensitive_values
+            context.attempt,
+            error,
+            sensitive_values=context.sensitive_values,
+            diagnostics=matching_failure_diagnostics(
+                handle.delivery_diagnostics() if handle is not None else None,
+                context.attempt,
+                error,
+            ),
         ).model_dump_json()
     curator_context = CuratorReplyContext.model_validate_json(encoded)
     return CuratorReply.failed(curator_context, error).model_dump_json()
@@ -86,7 +100,7 @@ def _publish_result(
     except Exception as failure:
         cancelled = isinstance(failure, CancelledError)
         unknown = isinstance(failure, CommandOwnershipError)
-        reply = _failure_reply(request, index, failure)
+        reply = _failure_reply(request, index, failure, handle)
     evidence = UnitEvidence(
         entry=identity,
         index=index,
