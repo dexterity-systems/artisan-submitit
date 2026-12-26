@@ -154,8 +154,14 @@ def execute_curator_call(
 def _allocated[ContextT: (WorkerExecutionContext, CuratorDispatch)](
     context: ContextT,
 ) -> ContextT:
-    values = {key: os.environ[key] for key in ALLOCATION_VARIABLES if key in os.environ}
-    return replace(context, runtime_env={**context.runtime_env, **values})
+    values: dict[str, str] = {
+        key: os.environ[key] for key in ALLOCATION_VARIABLES if key in os.environ
+    }
+    return replace(
+        context,
+        runtime_env={**context.runtime_env, **values},
+        public_runtime_env=(*context.public_runtime_env, *values),
+    )
 
 
 @dataclass(frozen=True)

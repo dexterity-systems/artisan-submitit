@@ -260,6 +260,9 @@ def run_worker_pack(control_directory: str, expected_digest: str) -> None:
                 profile,
                 working_root=scratch / "transport",
                 runtime_env=injections,
+                public_runtime_env=tuple(
+                    sorted(injections.keys() - request.runtime_env.keys())
+                ),
                 preserve_working=request.preserve_working,
             )
         except LocalPackStartupError as error:

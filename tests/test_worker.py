@@ -18,6 +18,7 @@ from artisan.orchestration.runner_api import (
 )
 
 from artisan_submitit.control import EntryEvidence, EntryIdentity, UnitEvidence
+from artisan_submitit.launcher import ALLOCATION_VARIABLES
 from artisan_submitit.worker import _collect, run_worker_pack
 from tests.test_prepared_transport import _attempt, _diagnostics
 
@@ -136,6 +137,36 @@ def test_request_before_entry_never_launches_core_work(
         (entry / "unit-0.json").read_bytes()
     ).cancelled
     assert not (request.working_root / request.pack_id / ("b" * 32)).exists()
+
+
+def test_only_variables_added_by_the_scheduler_are_public(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    request = _request(tmp_path)
+    request.runtime_env = {"API_KEY": "xyz"}
+    for name in ALLOCATION_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ARTISAN_SUBMITIT_ENTRY_ID", "b" * 32)
+    monkeypatch.setenv("SLURM_JOB_ID", "41")
+    monkeypatch.setenv("SLURM_PROCID", "0")
+    monkeypatch.setattr("artisan_submitit.worker.read_pack", lambda *_args: request)
+    monkeypatch.setattr(
+        "artisan_submitit.worker.LocalWorkerProfile.from_json", lambda _encoded: None
+    )
+    launch = Mock(return_value=())
+    monkeypatch.setattr("artisan_submitit.worker.launch_inert_calls", launch)
+    run_worker_pack(str(tmp_path), "c" * 64)
+    assert launch.call_args.kwargs["runtime_env"] == {
+        "API_KEY": "xyz",
+        "ARTISAN_SUBMITIT_ENTRY_ID": "b" * 32,
+        "SLURM_JOB_ID": "41",
+        "SLURM_PROCID": "0",
+    }
+    assert launch.call_args.kwargs["public_runtime_env"] == (
+        "ARTISAN_SUBMITIT_ENTRY_ID",
+        "SLURM_JOB_ID",
+        "SLURM_PROCID",
+    )
 
 
 def test_zero_handle_startup_uncertainty_cannot_publish_closure(

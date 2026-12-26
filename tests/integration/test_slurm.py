@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import importlib
+import inspect
+import json
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -12,7 +16,7 @@ from artisan.operations.curator import Merge
 from artisan.operations.examples import DataGenerator, DataTransformer
 from artisan.orchestration import PipelineManager, StepDisposition, StepStatus
 from artisan.orchestration.engine.current_outputs import read_current_step_outputs
-from artisan.visualization import inspect_failures, inspect_step
+from artisan.visualization import inspect_commands, inspect_failures, inspect_step
 
 from .helpers import (
     APPLICATIONS,
@@ -123,12 +127,14 @@ def test_configured_runner_resume_appends(tmp_path: Path) -> None:
     assert_closed(resumed)
 
 
-def test_closed_scientific_failure_keeps_error_and_log(tmp_path: Path) -> None:
-    from slurm_qualification_app import ObservableWait
-
+@pytest.mark.parametrize("name", ["ObservableWait", "ManagedWait"])
+def test_closed_scientific_failure_keeps_error_and_log(
+    tmp_path: Path, name: str
+) -> None:
+    operation = getattr(importlib.import_module(APPLICATIONS[0]), name)
     with pipeline(tmp_path, runner(tmp_path, "sbatch")) as owner:
         result = owner.run(
-            ObservableWait,
+            operation,
             params={"marker_root": str(tmp_path / "marker"), "fail": True},
             runner_resources=RESOURCES,
         )
@@ -138,7 +144,6 @@ def test_closed_scientific_failure_keeps_error_and_log(tmp_path: Path) -> None:
         str(tmp_path / "delta"), pipeline_run_id=owner.config.pipeline_run_id
     )
     assert failures.height == 1
-    assert "intentional scheduler operation failure" in failures["error"][0]
     assert failures["log"][0] is not None
     log = inspect_evidence(
         "get_step_logs",
@@ -150,7 +155,28 @@ def test_closed_scientific_failure_keeps_error_and_log(tmp_path: Path) -> None:
         delta_root=str(tmp_path / "delta"),
     )
     assert isinstance(log, LogsResponse)
-    assert "intentional scheduler operation failure" in "\n".join(log.lines)
+    lines, start = inspect.getsourcelines(operation.execute_function)
+    failing_line = start + next(i for i, line in enumerate(lines) if "raise " in line)
+    for text in (failures["error"][0], "\n".join(log.lines)):
+        assert "intentional scheduler operation failure" in text
+        # The test injects no secret, so nothing may be redacted.
+        assert "<redacted>" not in text
+        frame = re.search(
+            rf'File "(.+)", line {failing_line}, in execute_function', text
+        )
+        assert frame is not None, text
+        assert Path(frame[1]).is_file()
+    recorded = inspect_commands(
+        str(tmp_path / "delta"), failures["execution_run_id"][0]
+    )
+    (invocation,) = recorded["invocations"]
+    commands = invocation["recording"]["commands"]
+    assert len(commands) == (1 if name == "ManagedWait" else 0)
+    for command in commands:
+        assert command["returncode"] != 0
+        assert command["redacted_fields"] == []
+        assert "SLURM_PROCID" in command["environment"]["variable_names"]
+        assert "<redacted>" not in json.dumps(command)
 
 
 def test_running_cancel_preserves_independent_worker(tmp_path: Path) -> None:

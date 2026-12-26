@@ -316,6 +316,7 @@ class SlurmSoftware(PreparedAssignmentSoftware, PreparedCuratorSoftware):
         *,
         working_root: Path,
         runtime_env: Mapping[str, str],
+        public_runtime_env: tuple[str, ...],
     ) -> ExecuteAdapter:
         local = _allocated_bindings(
             self.local,
@@ -325,7 +326,10 @@ class SlurmSoftware(PreparedAssignmentSoftware, PreparedCuratorSoftware):
             else None,
         )
         return local.create_adapter(
-            assignment, working_root=working_root, runtime_env=runtime_env
+            assignment,
+            working_root=working_root,
+            runtime_env=runtime_env,
+            public_runtime_env=public_runtime_env,
         )
 
 
