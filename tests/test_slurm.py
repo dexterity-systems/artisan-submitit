@@ -105,6 +105,22 @@ def test_real_pinned_sdk_binds_original_bytes_before_sbatch(
     assert (pack.directory / "outer.bin").read_bytes() == encoded
 
 
+@pytest.mark.parametrize(
+    ("time_limit", "minutes"), [("00:10:30", 11), ("02:00:00", 120), (None, 60)]
+)
+def test_job_without_a_time_limit_gets_one_hour(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    time_limit: str | None,
+    minutes: int,
+) -> None:
+    pack = _pack(tmp_path)
+    pack.software.resources.time_limit = time_limit
+    scripts = _scheduler(monkeypatch)
+    pack.submit(SimpleNamespace(pack_id=pack.directory.name, digest="b" * 64))
+    assert f"#SBATCH --time={minutes}\n" in scripts[0]
+
+
 def test_sdk_layout_change_fails_before_scheduler_submission(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

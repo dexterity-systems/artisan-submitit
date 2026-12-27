@@ -80,6 +80,24 @@ def test_command_preserves_exact_allocation_and_single_process(
     assert not pack.transport_closed()
 
 
+@pytest.mark.parametrize(
+    ("time_limit", "arguments"), [("00:10:00", ["--time=00:10:00"]), (None, [])]
+)
+def test_step_without_a_time_limit_keeps_the_allocation_limit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    time_limit: str | None,
+    arguments: list[str],
+) -> None:
+    pack = _pack(tmp_path)
+    pack.software.resources.time_limit = time_limit
+    popen = Mock(return_value=Mock(poll=lambda: None))
+    monkeypatch.setattr("artisan_submitit.srun.subprocess.Popen", popen)
+    pack.submit(SimpleNamespace(pack_id=pack.directory.name, digest="b" * 64))
+    command = popen.call_args.args[0]
+    assert [part for part in command if part.startswith("--time")] == arguments
+
+
 @pytest.mark.parametrize("step", ["41", "42.0"])
 def test_unknown_or_foreign_step_never_becomes_cancellation_target(
     tmp_path: Path, step: str

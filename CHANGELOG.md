@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `RunnerResources` without a `time_limit` is accepted. A job gets one hour, and an
+  `srun` step inside an allocation has no limit of its own.
 - Errors, logs, and command records of a unit keep the values of SLURM's own variables,
   such as the rank and task count, so paths and line numbers stay readable. This needs
   an Artisan version whose workers accept `public_runtime_env`. Upgrade both packages in
