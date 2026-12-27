@@ -21,6 +21,9 @@ Each pack is one `AutoExecutor.submit`, one node and one task. The provider uses
 Submitit's Slurm executor explicitly. `max_workers` bounds concurrent packs;
 there are no arrays, scheduler-sized waves or `MaxArraySize` lookups.
 
+`time_limit` applies to the whole pack, not to each unit. Without one, a job gets one
+hour, and an `srun` step inside an allocation runs until the allocation ends.
+
 Use `slurm_partition` for the default partition. The `parameters` mapping accepts
 `slurm_partition`, `slurm_account`, `slurm_qos`, `slurm_constraint`,
 `slurm_comment`, `slurm_nodelist` and checked `srun_args`. Step-local values may

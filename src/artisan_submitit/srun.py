@@ -91,7 +91,7 @@ class _SrunPack(PackOwner):
             "--exclusive",
             f"--cpus-per-task={resources.cpus}",
             f"--mem={resources.memory_gb}G",
-            f"--time={resources.time_limit}",
+            *([f"--time={resources.time_limit}"] if resources.time_limit else []),
             # --gres=none alone does not override inherited SLURM_GPUS.
             *(
                 [f"--gpus={resources.gpus}", f"--nodelist={self.gpu_node}"]

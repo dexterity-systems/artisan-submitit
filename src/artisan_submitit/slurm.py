@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from submitit import AutoExecutor
 
 _OUTER_DIGEST_TOKEN = "ARTISAN_CAPTURED_SUBMITIT_SHA256"
+_DEFAULT_TIME_LIMIT = "01:00:00"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -104,7 +105,9 @@ class _SubmititPack(PackOwner):
         )
         resources = self.resources
         executor.update_parameters(
-            timeout_min=parse_time_to_minutes(resources.time_limit),
+            timeout_min=parse_time_to_minutes(
+                resources.time_limit or _DEFAULT_TIME_LIMIT
+            ),
             cpus_per_task=resources.cpus,
             mem_gb=resources.memory_gb,
             gpus_per_node=resources.gpus,
