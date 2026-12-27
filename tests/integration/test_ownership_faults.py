@@ -20,7 +20,6 @@ from artisan.orchestration.runner_api import (
     OwnershipState,
     compile_definition,
 )
-from artisan.storage.cache.retained_lookup import lookup_assignment
 from artisan.storage.io.retained_seal import capture_retained_delivery
 
 from artisan_submitit.cancellation import cancel_jobs, query_job_states
@@ -486,7 +485,6 @@ def test_requeue_restores_payload_and_retains_first_entry_unknown(
             assert all(
                 winner.delivery.delivery_id not in path for path in old_deliveries
             )
-        cache_hit = lookup_assignment(execution._admissions[0], reader=execution.reader)
         plans = execution.reader.completed_plans()
         accepted = [plan.receipt.model_dump(mode="json") for plan in plans]
         retried = owner.run(
@@ -536,7 +534,6 @@ def test_requeue_restores_payload_and_retains_first_entry_unknown(
                     "fault": fault,
                     "winner": winner.model_dump(mode="json") if winner else None,
                     "accepted_receipts": accepted,
-                    "current_admission_cache_hit": cache_hit is not None,
                     "operation_cacheable": ObservableWait.cacheable,
                     "retry_fenced": True,
                     "resume_fenced": True,
