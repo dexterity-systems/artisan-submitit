@@ -917,7 +917,9 @@ def test_sif_adapter_installs_measured_launcher_only_in_execution_copy(
         "create_adapter",
         lambda binding, *_args, **_kwargs: selected.append(binding),
     )
-    software.create_adapter(Mock(), working_root=tmp_path, runtime_env={})
+    software.create_adapter(
+        Mock(), working_root=tmp_path, runtime_env={}, public_runtime_env=()
+    )
     assert len(selected) == 1
     assert selected[0].container_launcher == gpu_launcher
     assert selected[0].container_runtime.gpu_devices == allocation.devices

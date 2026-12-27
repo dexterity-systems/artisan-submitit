@@ -96,6 +96,8 @@ def test_assignment_call_sends_its_local_paths_instead_of_the_dispatch(
     assert context.output_staging_root == tmp_path / "staging"
     assert context.runtime_env["SETTING"] == "value"
     assert context.runtime_env["SLURM_JOB_ID"] == "41"
+    assert "SLURM_JOB_ID" in context.public_runtime_env
+    assert "SETTING" not in context.public_runtime_env
     assert execute.call_args.kwargs == {
         "working_root": tmp_path / "working" / ("e" * 32) / ("b" * 32) / "unit-1"
     }
@@ -138,6 +140,7 @@ def test_curator_call_keeps_its_store_dispatch(
     assert sent is curator
     assert received.delta_root == dispatch.delta_root
     assert received.runtime_env == {"SLURM_JOB_ID": "41"}
+    assert received.public_runtime_env == ("SLURM_JOB_ID",)
     assert execute.call_args.kwargs == {
         "working_root": tmp_path / "working" / ("e" * 32) / ("b" * 32) / "unit-0"
     }

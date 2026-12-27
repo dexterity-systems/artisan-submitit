@@ -26,6 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Errors, logs, and command records of a unit keep the values of SLURM's own variables,
+  such as the rank and task count, so paths and line numbers stay readable. This needs
+  an Artisan version whose workers accept `public_runtime_env`. Upgrade both packages in
+  the controller and worker environments, then call `runner.prepare` again.
 - The provider requires a current Artisan `main`, which passes creator workers their
   own local paths instead of the pipeline store. Earlier Artisan versions no longer
   work. Upgrade both packages in the controller and worker environments, then call

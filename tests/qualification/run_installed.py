@@ -192,7 +192,7 @@ def main() -> None:
         expected_cases = (
             1
             if args.scenario == "unit-cancellation"
-            else 6
+            else 7
             if args.mode == "sbatch"
             else 4
         )
