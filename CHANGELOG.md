@@ -26,6 +26,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Curators such as `Filter` and `Merge` run as one unit, in a SLURM job or step like any
+  other operation, with the same resources, logs, cancellation and requeue handling.
+  `prepare_curator`, `resolve_curator` and `launch_curator` are removed: replace
+  `runner.prepare_curator(Merge())` with `runner.prepare(Merge)`. This needs an Artisan
+  version whose runners declare `supports_curators`. Upgrade both packages in the
+  controller and worker environments, then call `runner.prepare` again.
 - `RunnerResources` without a `time_limit` is accepted. A job gets one hour, and an
   `srun` step inside an allocation has no limit of its own.
 - Errors, logs, and command records of a unit keep the values of SLURM's own variables,

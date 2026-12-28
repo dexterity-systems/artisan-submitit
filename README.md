@@ -72,9 +72,9 @@ work between nodes. Check the
 using a cache from more than one node.
 
 Replace the example paths and account with your site settings. Application
-definitions must come from installed importable packages. For a curator,
-`runner.prepare_curator(operation_instance)` provides the same preparation path.
-Pass the same explicit
+definitions must come from installed importable packages. Curators such as `Filter` and
+`Merge` run in a SLURM job or step like any other operation. Prepare them the same way,
+with `runner.prepare(Filter)`. Pass the same explicit
 `application_modules` to preparation and pipeline creation when your application
 registers artifact types.
 
