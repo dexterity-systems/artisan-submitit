@@ -227,10 +227,8 @@ def test_gpu_changed_profile_rejects_before_science(
         self: SchedulerRunner,
         probe: GPUProbeSpec,
         software: SlurmSoftware,
-        *,
-        curator: bool,
     ) -> ScheduledGPUProfile:
-        actual = original(self, probe, software, curator=curator)
+        actual = original(self, probe, software)
         observed.append(actual)
         values = actual.model_dump()
         values["software"]["driver"]["driver_version"] += "-qualification-stale"

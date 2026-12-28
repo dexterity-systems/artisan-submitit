@@ -15,20 +15,15 @@ from typing import TYPE_CHECKING, cast
 
 from artisan.orchestration.runner_api import (
     AdmittedAssignment,
-    AdmittedCurator,
     AssignmentAttempt,
     AssignmentDispatch,
     AssignmentReply,
     CancellationAcknowledgement,
     CancellationStatus,
     CommandOwnershipError,
-    CuratorAdmissionReference,
-    CuratorDispatch,
-    CuratorReply,
     OwnershipState,
     RunnerResources,
     SealedDelivery,
-    StagingResult,
     WorkerOwner,
 )
 
@@ -160,22 +155,6 @@ class SchedulerAssignmentHandle(SchedulerHandle[SealedDelivery]):
         )
 
 
-class SchedulerCuratorHandle(SchedulerHandle[StagingResult]):
-    def __init__(self, owner: PackOwner, admission: CuratorAdmissionReference) -> None:
-        super().__init__(owner, 0)
-        self._admission = admission
-
-    @property
-    def admission(self) -> CuratorAdmissionReference:
-        return self._admission
-
-    def decode(self, encoded: str) -> StagingResult:
-        return CuratorReply.model_validate_json(encoded).result(
-            self.admission,
-            sensitive_values=tuple(self.owner.dispatch.runtime_env.values()),
-        )
-
-
 class SchedulerProbeHandle(SchedulerHandle[ScheduledGPUProfile]):
     def decode(self, encoded: str) -> ScheduledGPUProfile:
         return GPUProbeReply.model_validate_json(encoded).result()
@@ -186,7 +165,7 @@ class PackOwner(ABC):
 
     def __init__(
         self,
-        assignments: Sequence[AdmittedAssignment] | AdmittedCurator | GPUProbeSpec,
+        assignments: Sequence[AdmittedAssignment] | GPUProbeSpec,
         software: SlurmSoftware,
         dispatch: PackDispatch,
         control_root: Path,
@@ -198,8 +177,6 @@ class PackOwner(ABC):
         self.handles = (
             (SchedulerProbeHandle(self, 0),)
             if isinstance(assignments, GPUProbeSpec)
-            else (SchedulerCuratorHandle(self, assignments.admission),)
-            if isinstance(assignments, AdmittedCurator)
             else tuple(
                 SchedulerAssignmentHandle(self, index, item.attempt)
                 for index, item in enumerate(assignments)
@@ -497,7 +474,7 @@ class PackOwner(ABC):
                 request = capture_pack(
                     self.assignments,
                     self.software,
-                    cast(AssignmentDispatch | CuratorDispatch, self.dispatch),
+                    cast(AssignmentDispatch, self.dispatch),
                     self.directory,
                 )
             if self._stop.is_set():

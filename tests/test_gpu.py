@@ -11,11 +11,13 @@ from typing import Literal
 from unittest.mock import Mock
 
 import pytest
+from artisan.operations.curator import Merge
+from artisan.operations.examples import DataGenerator
 from artisan.orchestration.runner_api import (
     ApptainerRuntime,
     AssignmentLaunchError,
     ContainerLauncherIdentity,
-    CuratorLaunchError,
+    Definition,
     LocalLauncherIdentity,
     LocalRunner,
     NativeGPUAllocation,
@@ -25,6 +27,7 @@ from artisan.orchestration.runner_api import (
     PreparedSIFEnvironment,
     PreparedToolBinding,
     RunnerResources,
+    compile_definition,
 )
 from artisan.orchestration.runners import DockerRuntime
 
@@ -104,17 +107,16 @@ def _allocated(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("SLURMD_NODENAME", raising=False)
 
 
-@pytest.mark.parametrize("curator", [False, True])
+@pytest.mark.parametrize("definition", [DataGenerator, Merge])
 def test_resolution_never_measures_login_gpu(
     monkeypatch: pytest.MonkeyPatch,
     allocation: NativeGPUAllocation,
     local: PreparedLocalBindings,
     scheduler: Mock,
-    curator: bool,
+    definition: Definition,
 ) -> None:
-    method = "resolve_curator" if curator else "resolve"
     resolve = Mock(return_value=local)
-    monkeypatch.setattr(LocalRunner, method, resolve)
+    monkeypatch.setattr(LocalRunner, "resolve", resolve)
     monkeypatch.setattr(
         gpu, "capture_native_gpu", lambda _count: pytest.fail("Login GPU capture")
     )
@@ -126,12 +128,11 @@ def test_resolution_never_measures_login_gpu(
     monkeypatch.setattr(SchedulerRunner, "_measure_gpu", measured)
     runner = _runner()
     object.__setattr__(runner, "parameters", {"slurm_nodelist": "gpu-node"})
-    result = getattr(runner, method)(
-        Mock(called_operations=()), RunnerResources(gpus=1)
+    result = runner.resolve(
+        compile_definition(definition, allow_curator=True), RunnerResources(gpus=1)
     )
     assert resolve.call_args.args[1].gpus == 0
     assert measured.call_args.args[0] == GPUProbeSpec(node="gpu-node", device_count=1)
-    assert measured.call_args.kwargs == {"curator": curator}
     assert result.gpu == ScheduledGPUProfile(
         node="gpu-node", software=allocation.software_profile()
     )
@@ -223,12 +224,10 @@ def test_software_digest_excludes_placement_but_binds_driver_payload(
     assert changed.software_digest != software.software_digest
 
 
-@pytest.mark.parametrize("curator", [False, True])
 @pytest.mark.parametrize("state", [OwnershipState.CLOSED, OwnershipState.UNKNOWN])
 def test_probe_failure_retains_exact_owner_without_scientific_handles(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    curator: bool,
     state: OwnershipState,
 ) -> None:
     owner = Mock(ownership_state=lambda: state)
@@ -238,11 +237,8 @@ def test_probe_failure_retains_exact_owner_without_scientific_handles(
     runner = _runner()
     object.__setattr__(runner, "log_folder", tmp_path)
     monkeypatch.setattr(type(runner), "create_owner", lambda *_args: owner)
-    error_type = CuratorLaunchError if curator else AssignmentLaunchError
-    with pytest.raises(error_type) as caught:
-        runner._measure_gpu(
-            GPUProbeSpec(node="gpu-node", device_count=1), Mock(), curator=curator
-        )
+    with pytest.raises(AssignmentLaunchError) as caught:
+        runner._measure_gpu(GPUProbeSpec(node="gpu-node", device_count=1), Mock())
     assert caught.value.handles == ()
     assert caught.value.worker_owners == (owner,)
     owner.request_close.assert_called_once()
@@ -270,7 +266,7 @@ def test_probe_success_requires_closed_owner(
     monkeypatch.setattr(type(runner), "create_owner", lambda *_args: owner)
     monkeypatch.setattr("artisan_submitit.runner.time.sleep", lambda _seconds: None)
     assert runner._measure_gpu(
-        GPUProbeSpec(node="gpu-node", device_count=1), Mock(), curator=False
+        GPUProbeSpec(node="gpu-node", device_count=1), Mock()
     ) == ScheduledGPUProfile(node="gpu-node", software=allocation.software_profile())
     owner.request_close.assert_not_called()
 
@@ -288,9 +284,7 @@ def test_probe_startup_error_retains_zero_handle_owner(
         Mock(side_effect=SchedulerStartupError(owner, RuntimeError("thread"))),
     )
     with pytest.raises(AssignmentLaunchError) as caught:
-        runner._measure_gpu(
-            GPUProbeSpec(node="gpu-node", device_count=1), Mock(), curator=False
-        )
+        runner._measure_gpu(GPUProbeSpec(node="gpu-node", device_count=1), Mock())
     assert caught.value.worker_owners == (owner,)
     assert caught.value.handles == ()
 
@@ -423,9 +417,7 @@ def test_probe_timeout_bounds_cleanup_with_one_deadline(
     object.__setattr__(runner, "log_folder", tmp_path)
     monkeypatch.setattr(type(runner), "create_owner", lambda *_args: owner)
     with pytest.raises(AssignmentLaunchError) as caught:
-        runner._measure_gpu(
-            GPUProbeSpec(node="gpu-node", device_count=1), Mock(), curator=False
-        )
+        runner._measure_gpu(GPUProbeSpec(node="gpu-node", device_count=1), Mock())
     owner.request_close.assert_called_once_with(120)
     assert 120 <= now[0] < 120.1
     assert caught.value.cancellation.status.value == "unknown"

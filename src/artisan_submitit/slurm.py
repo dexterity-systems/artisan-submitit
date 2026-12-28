@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING, ClassVar, Literal
 
 from artisan.orchestration.runner_api import (
     AdmittedAssignment,
-    AdmittedCurator,
 )
 
 from artisan_submitit.calls import PackDispatch
@@ -49,7 +48,7 @@ class SlurmRunner(SchedulerRunner):
 
     def create_owner(
         self,
-        assignments: Sequence[AdmittedAssignment] | AdmittedCurator | GPUProbeSpec,
+        assignments: Sequence[AdmittedAssignment] | GPUProbeSpec,
         software: SlurmSoftware,
         dispatch: PackDispatch,
     ) -> PackOwner:
@@ -68,7 +67,7 @@ class SlurmRunner(SchedulerRunner):
 class _SubmititPack(PackOwner):
     def __init__(
         self,
-        assignments: Sequence[AdmittedAssignment] | AdmittedCurator | GPUProbeSpec,
+        assignments: Sequence[AdmittedAssignment] | GPUProbeSpec,
         software: SlurmSoftware,
         dispatch: PackDispatch,
         root: Path,

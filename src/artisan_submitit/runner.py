@@ -12,7 +12,6 @@ from typing import ClassVar, Literal, cast
 from artisan.execution import CalledOperation
 from artisan.orchestration.runner_api import (
     AdmittedAssignment,
-    AdmittedCurator,
     AssignmentDispatch,
     AssignmentHandle,
     AssignmentLaunchError,
@@ -20,12 +19,8 @@ from artisan.orchestration.runner_api import (
     CancellationAcknowledgement,
     CancellationStatus,
     CompiledPlan,
-    CuratorDispatch,
-    CuratorHandle,
-    CuratorLaunchError,
     Definition,
     LocalRunner,
-    OperationDefinition,
     OwnershipState,
     Parameters,
     PreparedLocalBindings,
@@ -120,21 +115,6 @@ class SchedulerRunner(LocalRunner):
             application_modules=application_modules,
         )
 
-    def prepare_curator(
-        self,
-        operation: OperationDefinition,
-        *,
-        runner_resources: RunnerResources | None = None,
-        application_modules: tuple[str, ...] = (),
-    ) -> None:
-        super().prepare_curator(
-            operation,
-            runner_resources=_local_resources(
-                runner_resources or RunnerResources.model_validate({})
-            ),
-            application_modules=application_modules,
-        )
-
     def resolve(
         self,
         plan: CompiledPlan,
@@ -149,29 +129,10 @@ class SchedulerRunner(LocalRunner):
             _local_resources(runner_resources),
             application_modules=application_modules,
         )
-        return self._resolve_software(
-            _local_binding(local), runner_resources, curator=False
-        )
-
-    def resolve_curator(
-        self,
-        operation: OperationDefinition,
-        runner_resources: RunnerResources,
-        *,
-        application_modules: tuple[str, ...] = (),
-    ) -> SlurmSoftware:
-        _validate_parameters({**self.parameters, **runner_resources.extra})
-        local = super().resolve_curator(
-            operation,
-            _local_resources(runner_resources),
-            application_modules=application_modules,
-        )
-        return self._resolve_software(
-            _local_binding(local), runner_resources, curator=True
-        )
+        return self._resolve_software(_local_binding(local), runner_resources)
 
     def _resolve_software(
-        self, local: PreparedLocalBindings, resources: RunnerResources, *, curator: bool
+        self, local: PreparedLocalBindings, resources: RunnerResources
     ) -> SlurmSoftware:
         base = SlurmSoftware(
             local,
@@ -195,7 +156,7 @@ class SchedulerRunner(LocalRunner):
         probe = GPUProbeSpec(
             node=node, device_count=resources.gpus, sif=SIFProbeSpec.from_local(local)
         )
-        measured = self._measure_gpu(probe, base, curator=curator)
+        measured = self._measure_gpu(probe, base)
         return replace(
             base,
             resources_json=resources.model_dump_json(),
@@ -203,7 +164,7 @@ class SchedulerRunner(LocalRunner):
         )
 
     def _measure_gpu(
-        self, probe: GPUProbeSpec, software: SlurmSoftware, *, curator: bool
+        self, probe: GPUProbeSpec, software: SlurmSoftware
     ) -> ScheduledGPUProfile:
         deadline = time.monotonic() + 120
         owner: PackOwner | None = None
@@ -250,9 +211,8 @@ class SchedulerRunner(LocalRunner):
                     state = owner.ownership_state()
             except Exception:
                 state = OwnershipState.UNKNOWN
-            launch_error = CuratorLaunchError if curator else AssignmentLaunchError
             msg = f"Scheduled GPU qualification failed: {error}"
-            raise launch_error(
+            raise AssignmentLaunchError(
                 msg,
                 handles=(),
                 worker_owners=(owner,),
@@ -297,28 +257,6 @@ class SchedulerRunner(LocalRunner):
             ) from error
         return cast(tuple[AssignmentHandle, ...], owner.handles)
 
-    def launch_curator(
-        self,
-        curator: AdmittedCurator,
-        *,
-        software: AssignmentSoftware,
-        dispatch: CuratorDispatch,
-    ) -> CuratorHandle:
-        selected = self._software(software)
-        selected.verify_controller()
-        try:
-            owner = self.create_owner(curator, selected, dispatch)
-        except SchedulerStartupError as error:
-            raise CuratorLaunchError(
-                str(error),
-                handles=cast(tuple[CuratorHandle, ...], error.owner.handles),
-                worker_owners=(error.owner,),
-                cancellation=CancellationAcknowledgement(
-                    CancellationStatus.CONFIRMED, "Scheduler dispatch never started"
-                ),
-            ) from error
-        return cast(CuratorHandle, owner.handles[0])
-
     def _software(self, software: AssignmentSoftware) -> SlurmSoftware:
         if (
             not isinstance(software, SlurmSoftware)
@@ -330,7 +268,7 @@ class SchedulerRunner(LocalRunner):
 
     def create_owner(
         self,
-        assignments: Sequence[AdmittedAssignment] | AdmittedCurator | GPUProbeSpec,
+        assignments: Sequence[AdmittedAssignment] | GPUProbeSpec,
         software: SlurmSoftware,
         dispatch: PackDispatch,
     ) -> PackOwner:

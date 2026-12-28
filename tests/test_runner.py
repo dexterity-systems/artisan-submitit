@@ -9,8 +9,11 @@ from unittest.mock import Mock
 
 import pytest
 from artisan.execution import CalledOperation
+from artisan.operations.curator import Merge
 from artisan.operations.examples import ConfiguredGenerator, DataGenerator
 from artisan.orchestration.runner_api import (
+    CuratorRunner,
+    Definition,
     LocalRunner,
     PreparedLocalBindings,
     RunnerResources,
@@ -30,26 +33,26 @@ def _runner() -> SlurmRunner:
     return runner
 
 
-@pytest.mark.parametrize("curator", [False, True])
+@pytest.mark.parametrize("definition", [DataGenerator, Merge])
 def test_resolution_preserves_measured_application_selection(
-    monkeypatch: pytest.MonkeyPatch, curator: bool
+    monkeypatch: pytest.MonkeyPatch, definition: Definition
 ) -> None:
     local = Mock(spec=PreparedLocalBindings)
     local.worker_is_observed = False
     local.native_gpu = None
     local.application_modules = ("example_application",)
     resolve = Mock(return_value=local)
-    method = "resolve_curator" if curator else "resolve"
-    monkeypatch.setattr(LocalRunner, method, resolve)
+    monkeypatch.setattr(LocalRunner, "resolve", resolve)
     scheduler = Mock()
     monkeypatch.setattr(
         "artisan_submitit.runner.SchedulerSoftware.capture", lambda *_args: scheduler
     )
-    operation = Mock(called_operations=())
+    plan = compile_definition(definition, allow_curator=True)
     resources = RunnerResources(cpus=2, memory_gb=3, gpus=0)
-    software = getattr(_runner(), method)(
-        operation, resources, application_modules=local.application_modules
+    software = _runner().resolve(
+        plan, resources, application_modules=local.application_modules
     )
+    assert resolve.call_args.args == (plan, resources)
     assert resolve.call_args.kwargs == {
         "application_modules": local.application_modules
     }
@@ -92,20 +95,18 @@ def test_capture_rejects_application_mismatch_before_serialization(
     serialize.assert_not_called()
 
 
-@pytest.mark.parametrize("curator", [False, True])
+@pytest.mark.parametrize("definition", [DataGenerator, Merge])
 @pytest.mark.parametrize("override", [None, RunnerResources(memory_gb=96)])
 def test_preparation_keeps_authored_defaults_without_login_node_gpu_selection(
     monkeypatch: pytest.MonkeyPatch,
-    curator: bool,
+    definition: Definition,
     override: RunnerResources | None,
 ) -> None:
-    method = "prepare_curator" if curator else "prepare"
     prepare = Mock()
-    monkeypatch.setattr(LocalRunner, method, prepare)
-    subject = Mock()
+    monkeypatch.setattr(LocalRunner, "prepare", prepare)
     before = None if override is None else override.model_dump()
-    getattr(_runner(), method)(
-        subject,
+    _runner().prepare(
+        definition,
         runner_resources=override,
         application_modules=("example_application",),
     )
@@ -126,17 +127,20 @@ def test_preparation_keeps_authored_defaults_without_login_node_gpu_selection(
         time_limit="02:00:00",
         extra={},
     )
-    assert prepare.call_args.args == (subject,)
+    assert prepare.call_args.args == (definition,)
     assert prepare.call_args.kwargs["application_modules"] == ("example_application",)
     assert (None if override is None else override.model_dump()) == before
     assert defaults.gpus == 2
     assert defaults.extra == {"slurm_partition": "gpu"}
 
 
-@pytest.mark.parametrize("curator", [False, True])
+@pytest.mark.parametrize("definition", [DataGenerator, Merge])
 @pytest.mark.parametrize("step_extra", [False, True])
 def test_cpu_intra_dispatch_preserves_declared_node_selection(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, curator: bool, step_extra: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    definition: Definition,
+    step_extra: bool,
 ) -> None:
     runner = object.__new__(SlurmIntraRunner)
     selection = {"slurm_nodelist": "selected-node"}
@@ -146,26 +150,27 @@ def test_cpu_intra_dispatch_preserves_declared_node_selection(
     local = Mock(spec=PreparedLocalBindings)
     local.worker_is_observed = False
     local.native_gpu = None
-    method = "resolve_curator" if curator else "resolve"
-    monkeypatch.setattr(LocalRunner, method, Mock(return_value=local))
+    monkeypatch.setattr(LocalRunner, "resolve", Mock(return_value=local))
     capture = Mock()
     monkeypatch.setattr("artisan_submitit.runner.SchedulerSoftware.capture", capture)
     resources = RunnerResources(gpus=0, extra=selection if step_extra else {})
-    software = getattr(runner, method)(Mock(called_operations=()), resources)
+    software = runner.resolve(
+        compile_definition(definition, allow_curator=True), resources
+    )
     owner = Mock()
     monkeypatch.setattr("artisan_submitit.srun._SrunPack", owner)
     monkeypatch.setenv("SLURM_JOB_ID", "41")
 
-    runner.create_owner(Mock() if curator else (), software, Mock())
+    runner.create_owner((), software, Mock())
 
     assert owner.call_args.args[-1] == ["--nodelist=selected-node"]
     assert runner.parameters == ({} if step_extra else selection)
     assert software.resources == resources
 
 
-@pytest.mark.parametrize("curator", [False, True])
+@pytest.mark.parametrize("definition", [DataGenerator, Merge])
 def test_gpu_intra_preparation_keeps_node_selection_without_probing(
-    monkeypatch: pytest.MonkeyPatch, curator: bool
+    monkeypatch: pytest.MonkeyPatch, definition: Definition
 ) -> None:
     runner = object.__new__(SlurmIntraRunner)
     object.__setattr__(runner, "parameters", {"slurm_nodelist": "gpu-node"})
@@ -173,23 +178,29 @@ def test_gpu_intra_preparation_keeps_node_selection_without_probing(
     local = Mock(spec=PreparedLocalBindings)
     local.worker_is_observed = False
     local.native_gpu = None
-    resolve_method = "resolve_curator" if curator else "resolve"
-    prepare_method = "prepare_curator" if curator else "prepare"
-    monkeypatch.setattr(LocalRunner, resolve_method, Mock(return_value=local))
+    monkeypatch.setattr(LocalRunner, "resolve", Mock(return_value=local))
     monkeypatch.setattr("artisan_submitit.runner.SchedulerSoftware.capture", Mock())
     probe = Mock()
     monkeypatch.setattr(SlurmIntraRunner, "_measure_gpu", probe)
 
-    def prepare(self: SlurmIntraRunner, subject: object, **options: object) -> None:
-        getattr(self, resolve_method)(subject, options["runner_resources"])
+    def prepare(
+        self: SlurmIntraRunner, subject: Definition, **options: RunnerResources
+    ) -> None:
+        plan = compile_definition(subject, allow_curator=True)
+        self.resolve(plan, options["runner_resources"])
 
-    monkeypatch.setattr(LocalRunner, prepare_method, prepare)
-    getattr(runner, prepare_method)(
-        Mock(called_operations=()), runner_resources=RunnerResources(gpus=2)
-    )
+    monkeypatch.setattr(LocalRunner, "prepare", prepare)
+    runner.prepare(definition, runner_resources=RunnerResources(gpus=2))
 
     probe.assert_not_called()
     assert runner.parameters == {"slurm_nodelist": "gpu-node"}
+
+
+@pytest.mark.parametrize("kind", [SlurmRunner, SlurmIntraRunner])
+def test_runners_declare_curator_support(
+    kind: type[SlurmRunner | SlurmIntraRunner],
+) -> None:
+    assert isinstance(object.__new__(kind), CuratorRunner)
 
 
 def test_preparation_forwards_called_operations(

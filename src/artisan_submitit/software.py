@@ -21,7 +21,6 @@ from artisan.orchestration.runner_api import (
     ExternalAccessMount,
     NativeGPUAllocation,
     PreparedAssignmentSoftware,
-    PreparedCuratorSoftware,
     PreparedExternalFiles,
     PreparedLocalBindings,
     PreparedNativeEnvironment,
@@ -167,7 +166,7 @@ def verify_submitit_plugins() -> None:
 
 
 @dataclass(frozen=True)
-class SlurmSoftware(PreparedAssignmentSoftware, PreparedCuratorSoftware):
+class SlurmSoftware(PreparedAssignmentSoftware):
     """Add scheduler identity without replacing scientific or local-launch evidence."""
 
     supports_configured_calls: ClassVar[bool] = True
@@ -283,13 +282,10 @@ class SlurmSoftware(PreparedAssignmentSoftware, PreparedCuratorSoftware):
     def compatibility(self) -> RuntimeCompatibility:
         return self.local.compatibility
 
-    def verify_controller(self, plan: CompiledPlan | None = None) -> None:
+    def verify_controller(self, plan: CompiledPlan) -> None:
         """Check prepared targets and scheduler identity without controller GPU probes."""
         self.scheduler.verify()
-        if plan is None:
-            self.local.verify_worker()
-        else:
-            self.local.verify(plan)
+        self.local.verify(plan)
 
     def _allocation(self) -> NativeGPUAllocation | None:
         if self.gpu is None:
@@ -304,10 +300,6 @@ class SlurmSoftware(PreparedAssignmentSoftware, PreparedCuratorSoftware):
 
     def verify(self, plan: CompiledPlan) -> None:
         self.verify_controller(plan)
-        self._allocation()
-
-    def verify_worker(self) -> None:
-        self.verify_controller()
         self._allocation()
 
     def create_adapter(
