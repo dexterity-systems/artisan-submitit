@@ -24,6 +24,7 @@ from .helpers import (
     assert_closed,
     cancelled_worker_keeps_sibling,
     configured_calls,
+    curators_run_as_units,
     executions,
     pipeline,
     runner,
@@ -93,13 +94,18 @@ def test_ordered_packs_curator_and_cache(tmp_path: Path) -> None:
             role.role for role in reused
         )
         for first_role, cached_role in zip(originals, reused, strict=True):
-            assert tuple(
-                (item.reference, item.artifact.artifact_id, item.artifact.artifact_type)
-                for item in first_role.occurrences
-            ) == tuple(
-                (item.reference, item.artifact.artifact_id, item.artifact.artifact_type)
-                for item in cached_role.occurrences
-            )
+            for first, again in zip(
+                first_role.occurrences, cached_role.occurrences, strict=True
+            ):
+                assert (
+                    first.reference.accepted_by.step_run_id == transformed.step_run_id
+                )
+                assert again.reference.accepted_by.step_run_id == cached.step_run_id
+                assert first.reference.delivery_id == again.reference.delivery_id
+                assert first.reference.seal_digest == again.reference.seal_digest
+                assert first.reference.address == again.reference.address
+                assert first.artifact.artifact_id == again.artifact.artifact_id
+                assert first.artifact.artifact_type == again.artifact.artifact_type
     assert_closed(owner)
 
 
@@ -185,6 +191,10 @@ def test_running_cancel_preserves_independent_worker(tmp_path: Path) -> None:
 
 def test_configured_calls_run_in_the_scheduled_worker(tmp_path: Path) -> None:
     configured_calls(tmp_path, "sbatch")
+
+
+def test_curators_run_as_units(tmp_path: Path) -> None:
+    curators_run_as_units(tmp_path, "sbatch")
 
 
 def test_worker_locks_its_environment_against_cleanup(tmp_path: Path) -> None:

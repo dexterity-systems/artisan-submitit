@@ -78,8 +78,8 @@ environments with the same locked dependencies share. `targets/` has a small Pyt
 layer for each version of your local packages. After a code change, `prepare` builds
 only the layer.
 
-`prepare` and `prepare_curator` then remove environments that nothing has used for
-14 days, including those that other projects prepared in the same cache. A process
+`prepare` then removes environments that nothing has used for 14 days, including those
+that other projects prepared in the same cache. A process
 that uses an environment holds a shared `flock` on it, and cleanup skips a locked
 environment. The controller holds the lock while a job waits in the queue. On the
 compute node, the job's bootstrap and worker processes hold it until they exit.

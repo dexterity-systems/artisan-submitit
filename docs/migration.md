@@ -10,6 +10,7 @@ This release has no old-store conversion or compatibility runner aliases.
 | Lifecycle router construction | The pipeline owns admitted handles and worker owners |
 | Submitit arrays, array limits and waves | One submission per worker pack; core `units_per_worker` and `max_workers` |
 | Free-form runner keyword options | Validated `parameters` mapping and typed `runner_resources` |
+| `runner.prepare_curator(Merge())` | `runner.prepare(Merge)` |
 | `slurm_gres` overriding GPU counts | Typed `gpus` plus current scheduled GPU measurement |
 | Worker log fields on execution rows | Public failure/log and command inspection readers |
 
@@ -28,8 +29,9 @@ Later calls to `prepare` remove environments unused for 14 days; see the
 [shared cache requirements](slurm.md#shared-cache-and-file-locks).
 
 Operations and composites share `pipeline.run(operation, ...)` and
-`pipeline.submit(operation, ...)`. Top-level curators run in the selected worker.
-When preparing through a curator, pass its actual instance to `prepare_curator`.
+`pipeline.submit(operation, ...)`. A top-level curator runs as one unit in the selected
+worker. Prepare it with `runner.prepare(...)` and pass its class, as for any operation.
+`prepare_curator` is removed.
 Preserve trusted explicit application registration modules through preparation
 and pipeline creation.
 

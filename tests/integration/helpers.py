@@ -13,11 +13,12 @@ from typing import TYPE_CHECKING, Literal
 
 import pytest
 from artisan.execution import CalledOperation
-from artisan.operations.curator import Merge
+from artisan.operations.curator import Filter, Merge
 from artisan.operations.examples import (
     ConfiguredGenerator,
     DataGenerator,
     DataTransformer,
+    MetricCalculator,
 )
 from artisan.orchestration import CancellationStatus, PipelineManager, StepStatus
 from artisan.orchestration.engine.current_outputs import read_current_step_outputs
@@ -26,10 +27,10 @@ from artisan.schemas import Environment
 
 from artisan_submitit import SlurmIntraRunner, SlurmRunner
 from artisan_submitit.control import PackRequest
+from artisan_submitit.transport import SchedulerAssignmentHandle
 
 if TYPE_CHECKING:
-    from artisan.orchestration._creator_step import CreatorStep
-    from artisan.orchestration._curator_step import CuratorStep
+    from artisan.orchestration._unit_step import UnitStep
 
 APPLICATIONS = ("slurm_qualification_app",)
 CALLED_OPERATIONS = {"generator": CalledOperation(DataGenerator, {"count": 1})}
@@ -62,7 +63,13 @@ def runner(
         **options,
     )
     if os.environ.get("ARTISAN_SLURM_PREPARE") == "1":
-        for operation in (DataGenerator, DataTransformer):
+        for operation in (
+            DataGenerator,
+            DataTransformer,
+            MetricCalculator,
+            Filter,
+            Merge,
+        ):
             selected.prepare(operation, application_modules=APPLICATIONS)
         selected.prepare(
             ConfiguredGenerator,
@@ -75,7 +82,6 @@ def runner(
                 params={"marker_root": str(root / "prepare-marker"), "duration": 1},
                 application_modules=APPLICATIONS,
             )
-        selected.prepare_curator(Merge(), application_modules=APPLICATIONS)
     return selected
 
 
@@ -100,7 +106,7 @@ def wait_ready(root: Path) -> None:
         time.sleep(0.05)
 
 
-def executions(owner: PipelineManager) -> tuple[CreatorStep | CuratorStep, ...]:
+def executions(owner: PipelineManager) -> tuple[UnitStep, ...]:
     """Return the manager's submitted steps, which retain their provider handles."""
     return tuple(owner._steps.attempts.values())
 
@@ -130,6 +136,52 @@ def configured_calls(root: Path, mode: Literal["sbatch", "srun"]) -> None:
         diagnostics = handle.delivery_diagnostics()
         assert diagnostics is not None
         assert diagnostics.outcome == "success"
+    assert_closed(owner)
+
+
+def curators_run_as_units(root: Path, mode: Literal["sbatch", "srun"]) -> None:
+    """Filter on stored metrics and merge, each as one unit in a scheduled worker."""
+    with pipeline(root, runner(root, mode)) as owner:
+        generated = owner.run(
+            DataGenerator, params={"count": 4, "seed": 42}, runner_resources=RESOURCES
+        )
+        assert generated.status == StepStatus.SUCCEEDED, generated.error
+        measured = owner.run(
+            MetricCalculator,
+            inputs={"dataset": generated.output("datasets")},
+            runner_resources=RESOURCES,
+        )
+        assert measured.status == StepStatus.SUCCEEDED, measured.error
+        kept = owner.run(
+            Filter,
+            inputs={"passthrough": generated.output("datasets")},
+            params={
+                "criteria": [
+                    {"metric": "distribution.max", "operator": "gt", "value": 0.9}
+                ]
+            },
+            runner_resources=RESOURCES,
+        )
+        merged = owner.run(
+            Merge,
+            inputs={
+                "kept": kept.output("passthrough"),
+                "measured": measured.output("metrics"),
+            },
+            runner_resources=RESOURCES,
+        )
+        curators = executions(owner)[-2:]
+        for step, result, count in zip(curators, (kept, merged), (2, 6), strict=True):
+            assert result.status == StepStatus.SUCCEEDED, result.error
+            assert result.step_run_id is not None
+            (role,) = read_current_step_outputs(owner._committer, result.step_run_id)
+            assert len(role.occurrences) == count
+            (handle,) = step.handles
+            assert isinstance(handle, SchedulerAssignmentHandle)
+            assert handle.owner.scheduler_id() is not None
+            diagnostics = handle.delivery_diagnostics()
+            assert diagnostics is not None
+            assert diagnostics.outcome == "success"
     assert_closed(owner)
 
 

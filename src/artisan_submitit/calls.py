@@ -4,22 +4,17 @@ from __future__ import annotations
 
 import os
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 from artisan.orchestration.runner_api import (
     AdmittedAssignment,
-    AdmittedCurator,
     AssignmentDispatch,
     AssignmentReplyContext,
-    CuratorDispatch,
-    CuratorReplyContext,
     InertWorkerCall,
     SealedDelivery,
-    StagingResult,
     WorkerExecutionContext,
-    execute_admitted_curator,
     execute_staged_assignment,
     overlay_package_versions,
     serialize_worker_call,
@@ -33,9 +28,9 @@ from artisan_submitit.software import SlurmSoftware
 
 
 def capture_pack(
-    assignments: Sequence[AdmittedAssignment] | AdmittedCurator,
+    assignments: Sequence[AdmittedAssignment],
     software: SlurmSoftware,
-    dispatch: AssignmentDispatch | CuratorDispatch,
+    dispatch: AssignmentDispatch,
     directory: Path,
 ) -> PackRequest:
     """Capture the closed entrypoint and exact admission before scheduler submit."""
@@ -43,31 +38,20 @@ def capture_pack(
         msg = "Application selection differs from resolved scheduler software"
         raise ValueError(msg)
     calls = []
-    items: Sequence[AdmittedAssignment | AdmittedCurator] = (
-        (assignments,) if isinstance(assignments, AdmittedCurator) else assignments
-    )
-    for index, admitted in enumerate(items):
-        function, arguments = _bind_worker(admitted, software, dispatch)
+    for index, admitted in enumerate(assignments):
+        arguments = _worker_arguments(admitted, software, dispatch)
         call = serialize_worker_call(
-            function,
+            execute_assignment_call,
             compatibility=software.compatibility,
             application_modules=software.application_modules,
             args=(*arguments, directory.name, index),
             overlay_packages=overlay_package_versions(software.local.worker),
         )
         sensitive = tuple(dispatch.runtime_env.values())
-        context = (
-            CuratorReplyContext(
-                admission=admitted.admission,
-                payload_sha256=call.header.payload_sha256,
-                sensitive_values=sensitive,
-            )
-            if isinstance(admitted, AdmittedCurator)
-            else AssignmentReplyContext(
-                attempt=admitted.attempt,
-                payload_sha256=call.header.payload_sha256,
-                sensitive_values=sensitive,
-            )
+        context = AssignmentReplyContext(
+            attempt=admitted.attempt,
+            payload_sha256=call.header.payload_sha256,
+            sensitive_values=sensitive,
         )
         inert = InertWorkerCall(
             call.header, call.payload, context.model_dump_json().encode()
@@ -94,19 +78,14 @@ def capture_pack(
     return request
 
 
-def _bind_worker(
-    admitted: AdmittedAssignment | AdmittedCurator,
-    software: SlurmSoftware,
-    dispatch: AssignmentDispatch | CuratorDispatch,
-) -> tuple[Callable[..., object], tuple[object, ...]]:
-    """Select the worker entry and send only what that kind of worker may read."""
-    if isinstance(admitted, AdmittedCurator):
-        return execute_curator_call, (admitted, software, dispatch)
-    assert isinstance(dispatch, AssignmentDispatch)
+def _worker_arguments(
+    admitted: AdmittedAssignment, software: SlurmSoftware, dispatch: AssignmentDispatch
+) -> tuple[AdmittedAssignment, SlurmSoftware, WorkerExecutionContext]:
+    """Send only what this unit's worker may read; only a curator gets the store."""
     plan = strip_isolated_called_operations(
         admitted.plan, software.local.called_operations
     )
-    return execute_assignment_call, (
+    return (
         replace(admitted, plan=plan),
         software,
         WorkerExecutionContext.from_dispatch(admitted, dispatch),
@@ -136,24 +115,7 @@ def execute_assignment_call(
     )
 
 
-def execute_curator_call(
-    admitted: AdmittedCurator,
-    software: SlurmSoftware,
-    dispatch: CuratorDispatch,
-    pack_id: str,
-    index: int,
-) -> StagingResult:
-    return execute_admitted_curator(
-        admitted,
-        software,
-        _allocated(dispatch),
-        working_root=_working_root(dispatch.working_root, pack_id, index),
-    )
-
-
-def _allocated[ContextT: (WorkerExecutionContext, CuratorDispatch)](
-    context: ContextT,
-) -> ContextT:
+def _allocated(context: WorkerExecutionContext) -> WorkerExecutionContext:
     values: dict[str, str] = {
         key: os.environ[key] for key in ALLOCATION_VARIABLES if key in os.environ
     }
@@ -175,7 +137,7 @@ class ProbeDispatch:
         return {}
 
 
-type PackDispatch = AssignmentDispatch | CuratorDispatch | ProbeDispatch
+type PackDispatch = AssignmentDispatch | ProbeDispatch
 
 
 def capture_probe(

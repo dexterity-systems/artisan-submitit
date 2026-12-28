@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
@@ -10,12 +11,13 @@ from unittest.mock import Mock
 import cloudpickle
 import pytest
 from artisan.execution import CalledOperation
+from artisan.operations.curator import Merge
 from artisan.operations.examples import ConfiguredGenerator, DataGenerator
 from artisan.orchestration.runner_api import (
     AdmittedAssignment,
-    AdmittedCurator,
     AssignmentDispatch,
-    CuratorDispatch,
+    CompiledPlan,
+    Definition,
     WorkerExecutionContext,
     compile_definition,
 )
@@ -25,10 +27,17 @@ from artisan_submitit.software import SlurmSoftware
 
 
 def _assignment() -> AdmittedAssignment:
-    plan = compile_definition(
-        ConfiguredGenerator,
-        called_operations={"generator": CalledOperation(DataGenerator, {"count": 1})},
+    return _admit(
+        compile_definition(
+            ConfiguredGenerator,
+            called_operations={
+                "generator": CalledOperation(DataGenerator, {"count": 1})
+            },
+        )
     )
+
+
+def _admit(plan: CompiledPlan) -> AdmittedAssignment:
     return AdmittedAssignment(
         plan,
         {
@@ -83,9 +92,9 @@ def test_assignment_call_sends_its_local_paths_instead_of_the_dispatch(
     monkeypatch.setenv("ARTISAN_SUBMITIT_ENTRY_ID", "b" * 32)
     monkeypatch.setenv("SLURM_JOB_ID", "41")
 
-    function, arguments = calls._bind_worker(admitted, _software(), _dispatch(tmp_path))
-    function, arguments = cloudpickle.loads(cloudpickle.dumps((function, arguments)))
-    function(*arguments, "e" * 32, 1)
+    arguments = calls._worker_arguments(admitted, _software(), _dispatch(tmp_path))
+    arguments = cloudpickle.loads(cloudpickle.dumps(arguments))
+    calls.execute_assignment_call(*arguments, "e" * 32, 1)
 
     sent, _software_argument, context = execute.call_args.args
     assert sent.attempt == admitted.attempt
@@ -109,7 +118,7 @@ def test_assignment_call_omits_code_of_isolated_called_operations(
     admitted = _assignment()
     assert admitted.plan.called_operations
 
-    _function, (sent, *_rest) = calls._bind_worker(
+    sent, *_rest = calls._worker_arguments(
         admitted, _software(called_operations=()), _dispatch(tmp_path)
     )
 
@@ -117,30 +126,27 @@ def test_assignment_call_omits_code_of_isolated_called_operations(
     assert sent.plan.recipe == admitted.plan.recipe
 
 
-def test_curator_call_keeps_its_store_dispatch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("definition", [DataGenerator, Merge])
+def test_only_a_curator_call_can_reach_the_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, definition: Definition
 ) -> None:
     execute = Mock()
-    monkeypatch.setattr(calls, "execute_admitted_curator", execute)
+    monkeypatch.setattr(calls, "execute_staged_assignment", execute)
     monkeypatch.setenv("ARTISAN_SUBMITIT_ENTRY_ID", "b" * 32)
     monkeypatch.setenv("SLURM_JOB_ID", "41")
-    curator = object.__new__(AdmittedCurator)
-    dispatch = CuratorDispatch(
-        delta_root=str(tmp_path / "delta"),
-        files_root=str(tmp_path / "files"),
-        staging_root=str(tmp_path / "staging"),
-        storage=Mock(),
-        working_root=tmp_path / "working",
-    )
+    admitted = _admit(compile_definition(definition, allow_curator=True))
+    store = tmp_path / "pipeline-store"
+    dispatch = replace(_dispatch(tmp_path), store_root=store)
 
-    function, arguments = calls._bind_worker(curator, _software(), dispatch)
-    function(*arguments, "e" * 32, 0)
+    arguments = calls._worker_arguments(admitted, _software(), dispatch)
+    sent = cloudpickle.dumps(arguments)
+    calls.execute_assignment_call(*cloudpickle.loads(sent), "e" * 32, 0)
 
-    sent, _software_argument, received = execute.call_args.args
-    assert sent is curator
-    assert received.delta_root == dispatch.delta_root
-    assert received.runtime_env == {"SLURM_JOB_ID": "41"}
-    assert received.public_runtime_env == ("SLURM_JOB_ID",)
+    context = execute.call_args.args[2]
+    assert context.store_root == (store if definition is Merge else None)
+    assert (store.name.encode() in sent) == (definition is Merge)
+    assert context.runtime_env["SLURM_JOB_ID"] == "41"
+    assert context.public_runtime_env == ("SLURM_JOB_ID",)
     assert execute.call_args.kwargs == {
         "working_root": tmp_path / "working" / ("e" * 32) / ("b" * 32) / "unit-0"
     }

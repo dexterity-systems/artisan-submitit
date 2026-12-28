@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import time
@@ -16,8 +15,6 @@ from artisan.orchestration.runner_api import (
     AssignmentReplyContext,
     CancellationAcknowledgement,
     CommandOwnershipError,
-    CuratorReply,
-    CuratorReplyContext,
     LocalPackStartupError,
     LocalWorkerProfile,
     OwnershipState,
@@ -65,21 +62,19 @@ def _failure_reply(
         return GPUProbeReply(
             kind="failure", error=str(error) or type(error).__name__
         ).model_dump_json()
-    encoded = request.calls[index].reply_context
-    if json.loads(encoded)["domain"] == "assignment":
-        context = AssignmentReplyContext.model_validate_json(encoded)
-        return AssignmentReply.failed(
+    context = AssignmentReplyContext.model_validate_json(
+        request.calls[index].reply_context
+    )
+    return AssignmentReply.failed(
+        context.attempt,
+        error,
+        sensitive_values=context.sensitive_values,
+        diagnostics=matching_failure_diagnostics(
+            handle.delivery_diagnostics() if handle is not None else None,
             context.attempt,
             error,
-            sensitive_values=context.sensitive_values,
-            diagnostics=matching_failure_diagnostics(
-                handle.delivery_diagnostics() if handle is not None else None,
-                context.attempt,
-                error,
-            ),
-        ).model_dump_json()
-    curator_context = CuratorReplyContext.model_validate_json(encoded)
-    return CuratorReply.failed(curator_context, error).model_dump_json()
+        ),
+    ).model_dump_json()
 
 
 def _publish_result(
