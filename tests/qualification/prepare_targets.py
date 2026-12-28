@@ -20,11 +20,12 @@ def main() -> None:
     for name in COMMAND_ATTACHMENT_ENV:
         os.environ.pop(name, None)
     from artisan.execution import CalledOperation
-    from artisan.operations.curator import Merge
+    from artisan.operations.curator import Filter, Merge
     from artisan.operations.examples import (
         ConfiguredGenerator,
         DataGenerator,
         DataTransformer,
+        MetricCalculator,
     )
     from artisan.orchestration.runner_api import (
         RunnerResources,
@@ -61,6 +62,9 @@ def main() -> None:
     declarations = [
         (DataGenerator, {}),
         (DataTransformer, {}),
+        (MetricCalculator, {}),
+        (Filter, {}),
+        (Merge, {}),
         *(
             (operation, {"marker_root": str(control / "markers"), "duration": 1})
             for operation in (ObservableWait, ManagedWait, PackedWait)
@@ -70,6 +74,7 @@ def main() -> None:
         from slurm_qualification_app import (
             CommandGPUIncrement,
             FileToolIncrement,
+            GPUMerge,
             NativeGPUIncrement,
         )
 
@@ -78,6 +83,7 @@ def main() -> None:
                 (NativeGPUIncrement, {}),
                 (CommandGPUIncrement, {"manifest": str(profile / "pixi.toml")}),
                 (FileToolIncrement, {"manifest": str(profile / "pixi.toml")}),
+                (GPUMerge, {}),
             )
         )
     resolved = {}
@@ -89,7 +95,7 @@ def main() -> None:
             application_modules=applications,
         )
         software = runner.resolve(
-            compile_definition(operation, params=params),
+            compile_definition(operation, params=params, allow_curator=True),
             resources,
             application_modules=applications,
         )
@@ -100,20 +106,6 @@ def main() -> None:
         called_operations={"generator": CalledOperation(DataGenerator, {"count": 1})},
         application_modules=applications,
     )
-    runner.prepare_curator(Merge(), application_modules=applications)
-    curator = runner.resolve_curator(
-        Merge(), resources, application_modules=applications
-    )
-    assert curator.software_cacheable
-    if args.gpu:
-        from slurm_qualification_app import GPUMerge
-
-        runner.prepare_curator(GPUMerge(), application_modules=applications)
-        gpu_curator = runner.resolve_curator(
-            GPUMerge(), resources, application_modules=applications
-        )
-        assert gpu_curator.software_cacheable
-        resolved[GPUMerge.__name__] = gpu_curator.software_digest
     intra = SlurmIntraRunner(
         environment=runner.environment,
         cache_root=cache,
@@ -133,7 +125,6 @@ def main() -> None:
                 "controller": sys.executable,
                 "pixi": str(runner.pixi),
                 "prepared": resolved,
-                "curator": curator.software_digest,
                 "intra": intra_software.software_digest,
             },
             indent=2,

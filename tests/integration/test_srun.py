@@ -14,6 +14,7 @@ from .helpers import (
     assert_closed,
     cancelled_worker_keeps_sibling,
     configured_calls,
+    curators_run_as_units,
     executions,
     pipeline,
     runner,
@@ -59,6 +60,10 @@ def test_srun_cancellation_does_not_stop_sibling_worker(tmp_path: Path) -> None:
 
 def test_configured_calls_run_in_the_scheduled_worker(tmp_path: Path) -> None:
     configured_calls(tmp_path, "srun")
+
+
+def test_curators_run_as_units(tmp_path: Path) -> None:
+    curators_run_as_units(tmp_path, "srun")
 
 
 def test_worker_locks_its_environment_against_cleanup(tmp_path: Path) -> None:
