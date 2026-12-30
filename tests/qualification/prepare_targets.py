@@ -1,24 +1,14 @@
-"""Prepare and resolve installed targets without allocating GPUs on the actual scheduler node.
-
-The supervising caller owns this process subtree. Clearing its inherited command
-attachment gives the controller its ordinary top-level runtime scope; all child
-processes remain under the caller's operating-system ownership.
-"""
+"""Prepare and resolve installed targets without allocating GPUs on the actual scheduler node."""
 
 from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from pathlib import Path
 
-from artisan.utils.configuration_secrets import COMMAND_ATTACHMENT_ENV
-
 
 def main() -> None:
-    for name in COMMAND_ATTACHMENT_ENV:
-        os.environ.pop(name, None)
     from artisan.execution import CalledOperation
     from artisan.operations.curator import Filter, Merge
     from artisan.operations.examples import (

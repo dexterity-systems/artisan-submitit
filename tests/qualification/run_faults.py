@@ -15,8 +15,6 @@ import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
 
-from artisan.utils.configuration_secrets import COMMAND_ATTACHMENT_ENV
-
 from artisan_submitit.cancellation import cancel_jobs, query_job_states
 from artisan_submitit.control import (
     EntryEvidence,
@@ -308,8 +306,6 @@ def _timeout(_signum: int, _frame: object) -> None:
 
 
 def main() -> None:
-    for name in COMMAND_ATTACHMENT_ENV:
-        os.environ.pop(name, None)
     import pytest
     from artisan.orchestration.runner_api import verify_wheel_installation
 
