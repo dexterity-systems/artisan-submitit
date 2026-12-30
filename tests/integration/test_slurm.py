@@ -10,13 +10,16 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
-from artisan.inspection import inspect_evidence
-from artisan.inspection.models import LogsResponse
 from artisan.operations.curator import Merge
 from artisan.operations.examples import DataGenerator, DataTransformer
 from artisan.orchestration import PipelineManager, StepDisposition, StepStatus
 from artisan.orchestration.engine.current_outputs import read_current_step_outputs
-from artisan.visualization import inspect_commands, inspect_failures, inspect_step
+from artisan.visualization import (
+    inspect_commands,
+    inspect_failures,
+    inspect_step,
+    inspect_step_logs,
+)
 
 from .helpers import (
     APPLICATIONS,
@@ -150,20 +153,18 @@ def test_closed_scientific_failure_keeps_error_and_log(
         str(tmp_path / "delta"), pipeline_run_id=owner.config.pipeline_run_id
     )
     assert failures.height == 1
-    assert failures["log"][0] is not None
-    log = inspect_evidence(
-        "get_step_logs",
-        {
-            "pipeline_run_id": owner.config.pipeline_run_id,
-            "step_name": result.step_name,
-            "tail_lines": 200,
-        },
-        delta_root=str(tmp_path / "delta"),
+    log_path = failures["log"][0]
+    assert log_path is not None
+    logs = inspect_step_logs(
+        str(tmp_path / "delta"),
+        owner.config.pipeline_run_id,
+        step_name=result.step_name,
+        tail_lines=200,
     )
-    assert isinstance(log, LogsResponse)
+    assert list(logs) == [log_path]
     lines, start = inspect.getsourcelines(operation.execute_function)
     failing_line = start + next(i for i, line in enumerate(lines) if "raise " in line)
-    for text in (failures["error"][0], "\n".join(log.lines)):
+    for text in (failures["error"][0], logs[log_path]):
         assert "intentional scheduler operation failure" in text
         # The test injects no secret, so nothing may be redacted.
         assert "<redacted>" not in text
