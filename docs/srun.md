@@ -37,8 +37,8 @@ Sibling jobs and steps are never cleanup substitutes.
 
 Native/Pixi GPU work and prepared Apptainer SIF tools use a fresh probe inside
 the same concrete allocation node before cache lookup. SIF checks include prepared
-image metadata, launcher configuration and selected GPU libraries. Worker entry
-rechecks the software and allocated devices before loading scientific calls.
+image metadata and the Apptainer launcher. Worker entry rechecks the software
+and allocated devices before loading scientific calls.
 Leave the controller runtime's `gpu_devices` unset; execution binds the fresh allocation.
 Docker GPU tools remain rejected. Qualify actual SIF mounts and device visibility
 for intra-allocation execution at your site before relying on this combination.

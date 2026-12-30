@@ -56,22 +56,7 @@ def allocation() -> NativeGPUAllocation:
                 "driver": {
                     "device_models": ["NVIDIA A10"],
                     "driver_version": "570.195.03",
-                    "nvidia_smi_sha256": "a" * 64,
-                    "libcuda_sha256": "b" * 64,
                 },
-                "libraries": [
-                    {
-                        "name": "libcuda.so.1",
-                        "path": "/driver/libcuda.so.1",
-                        "sha256": "b" * 64,
-                    },
-                    {
-                        "name": "libnvidia-ptxjitcompiler.so.1",
-                        "path": "/driver/libnvidia-ptxjitcompiler.so.1",
-                        "sha256": "c" * 64,
-                    },
-                ],
-                "shell_sha256": "d" * 64,
             }
         )
     )
@@ -193,13 +178,17 @@ def test_worker_remeasures_profile_and_allows_uuid_remapping(
         == remapped
     )
     changed = allocation.software_profile().model_copy(
-        update={"shell_sha256": "e" * 64}
+        update={
+            "driver": allocation.driver.model_copy(
+                update={"driver_version": "580.00.00"}
+            )
+        }
     )
     with pytest.raises(ValueError, match="changed"):
         gpu.capture_allocated_gpu("gpu-node", 1, changed)
 
 
-def test_software_digest_excludes_placement_but_binds_driver_payload(
+def test_software_digest_excludes_placement_but_binds_driver(
     allocation: NativeGPUAllocation,
     local: PreparedLocalBindings,
     scheduler: Mock,
@@ -217,7 +206,11 @@ def test_software_digest_excludes_placement_but_binds_driver_payload(
         gpu=ScheduledGPUProfile(
             node="node-a",
             software=allocation.software_profile().model_copy(
-                update={"shell_sha256": "e" * 64}
+                update={
+                    "driver": allocation.driver.model_copy(
+                        update={"driver_version": "580.00.00"}
+                    )
+                }
             ),
         ),
     )
@@ -446,16 +439,13 @@ def _bindings(
     launcher = ContainerLauncherIdentity(
         kind="docker" if isinstance(runtime, DockerRuntime) else "apptainer",
         version="qualified",
-        executable_sha256="f" * 64,
     )
     return PreparedLocalBindings(
         worker=worker,
         tools=(PreparedToolBinding(("tool",), Mock()),) if runtime else (),
         pixi=root / "pixi",
         system_env=Path("/usr/bin/env"),
-        launcher=LocalLauncherIdentity(
-            "pixi 0.83.0", "a" * 64, "b" * 64, ("glibc", "2.35")
-        ),
+        launcher=LocalLauncherIdentity("pixi 0.83.0", ("glibc", "2.35")),
         container_runtime=runtime,
         container_launcher=launcher if runtime else None,
         gpu_driver=allocation.driver
@@ -563,7 +553,7 @@ def sif(tmp_path: Path) -> SIFProbeSpec:
     runtime = _runtime(tmp_path)
     assert isinstance(runtime, ApptainerRuntime)
     launcher = ContainerLauncherIdentity(
-        kind="apptainer", version="apptainer version 1.5.4", executable_sha256="a" * 64
+        kind="apptainer", version="apptainer version 1.5.4"
     )
     image = tmp_path / "tool.sif"
     image.write_bytes(b"prepared tool image")
@@ -583,11 +573,9 @@ def sif(tmp_path: Path) -> SIFProbeSpec:
                 "image_id": "sha256:" + "c" * 64,
                 "base_image_id": "sha256:" + "2" * 64,
                 "recipe_sha256": "3" * 64,
-                "pixi_sha256": "4" * 64,
                 "build_runtime": {
                     "kind": "docker",
                     "version": "28.5.1/28.5.1",
-                    "executable_sha256": "5" * 64,
                     "engine_id": "synthetic-engine",
                 },
                 "native": {
@@ -610,15 +598,7 @@ def sif(tmp_path: Path) -> SIFProbeSpec:
 
 @pytest.fixture
 def gpu_launcher(sif: SIFProbeSpec) -> ContainerLauncherIdentity:
-    values = sif.launcher.model_dump()
-    values["helpers"] = [
-        {"path": "gpu/rootfs/.singularity.d/libs/libcuda.so.1", "sha256": "b" * 64},
-        {
-            "path": "gpu/rootfs/.singularity.d/libs/libnvidia-ptxjitcompiler.so.1",
-            "sha256": "c" * 64,
-        },
-    ]
-    return ContainerLauncherIdentity.model_validate(values)
+    return sif.launcher
 
 
 def _sif_bindings(tmp_path: Path, sif: SIFProbeSpec) -> PreparedLocalBindings:
@@ -672,7 +652,7 @@ def test_sif_probe_rejects_allocation_or_incomplete_targets(
         SIFProbeSpec.model_validate(values)
 
 
-def test_sif_measurement_checks_launcher_image_and_selected_gpu_payload(
+def test_sif_measurement_checks_launcher_and_image(
     monkeypatch: pytest.MonkeyPatch,
     allocation: NativeGPUAllocation,
     sif: SIFProbeSpec,
@@ -721,9 +701,9 @@ def test_sif_launcher_drift_rejects_before_image_access(
     monkeypatch: pytest.MonkeyPatch,
     allocation: NativeGPUAllocation,
     sif: SIFProbeSpec,
-    gpu_launcher: ContainerLauncherIdentity,
 ) -> None:
-    monkeypatch.setattr(ApptainerRuntime, "identity", lambda _runtime: gpu_launcher)
+    drifted = sif.launcher.model_copy(update={"version": "apptainer version 1.5.5"})
+    monkeypatch.setattr(ApptainerRuntime, "identity", lambda _runtime: drifted)
     verify = Mock()
     monkeypatch.setattr(gpu, "verify_sif_environment", verify)
     with pytest.raises(ValueError, match="launcher changed"):
@@ -731,22 +711,13 @@ def test_sif_launcher_drift_rejects_before_image_access(
     verify.assert_not_called()
 
 
-def test_sif_gpu_payload_drift_rejects_current_measurement(
+def test_sif_gpu_launcher_drift_rejects_current_measurement(
     monkeypatch: pytest.MonkeyPatch,
     allocation: NativeGPUAllocation,
     sif: SIFProbeSpec,
     gpu_launcher: ContainerLauncherIdentity,
 ) -> None:
-    changed = gpu_launcher.model_copy(
-        update={
-            "helpers": (
-                *gpu_launcher.helpers,
-                gpu_launcher.helpers[0].model_copy(
-                    update={"path": "gpu/config/nvliblist.conf", "sha256": "f" * 64}
-                ),
-            )
-        }
-    )
+    changed = gpu_launcher.model_copy(update={"version": "apptainer version 1.5.5"})
     monkeypatch.setattr(
         ApptainerRuntime,
         "identity",
@@ -787,7 +758,7 @@ def test_sif_resolution_uses_closed_scheduled_profile(
     assert local.container_runtime.gpu_devices is None
 
 
-def test_sif_gpu_digest_binds_selected_payloads_without_allocation(
+def test_sif_gpu_digest_binds_launcher_without_allocation(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     allocation: NativeGPUAllocation,
@@ -814,7 +785,9 @@ def test_sif_gpu_digest_binds_selected_payloads_without_allocation(
         software,
         gpu=measured.model_copy(
             update={
-                "container_launcher": gpu_launcher.model_copy(update={"helpers": ()})
+                "container_launcher": gpu_launcher.model_copy(
+                    update={"version": "apptainer version 1.5.5"}
+                )
             }
         ),
     )
@@ -822,7 +795,7 @@ def test_sif_gpu_digest_binds_selected_payloads_without_allocation(
     assert local.container_runtime.gpu_devices is None
 
 
-@pytest.mark.parametrize("drift", ["missing_image", "selected_payload"])
+@pytest.mark.parametrize("drift", ["missing_image", "launcher"])
 def test_sif_entry_drift_prevents_scientific_payload_loading(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -839,14 +812,7 @@ def test_sif_entry_drift_prevents_scientific_payload_loading(
         error = "Prepared SIF is unavailable"
     else:
         measured = gpu_launcher.model_copy(
-            update={
-                "helpers": (
-                    *gpu_launcher.helpers,
-                    gpu_launcher.helpers[0].model_copy(
-                        update={"path": "gpu/config/nvliblist.conf", "sha256": "f" * 64}
-                    ),
-                )
-            }
+            update={"version": "apptainer version 1.5.5"}
         )
         error = "Scheduled SIF GPU software changed"
     _mock_sif_host(monkeypatch, sif, measured)
@@ -888,11 +854,14 @@ def test_sif_adapter_installs_measured_launcher_only_in_execution_copy(
     scheduler: Mock,
 ) -> None:
     local = _sif_bindings(tmp_path, sif)
+    measured_launcher = gpu_launcher.model_copy(
+        update={"version": "apptainer version 1.5.5"}
+    )
     measured = ScheduledGPUProfile(
         node="gpu-node",
         software=allocation.software_profile(),
         sif=sif,
-        container_launcher=gpu_launcher,
+        container_launcher=measured_launcher,
     )
     software = SlurmSoftware(
         local, scheduler, RunnerResources(gpus=1).model_dump_json(), measured
@@ -900,8 +869,7 @@ def test_sif_adapter_installs_measured_launcher_only_in_execution_copy(
     monkeypatch.setattr(
         "artisan_submitit.software.capture_allocated_gpu", lambda *_args: allocation
     )
-    monkeypatch.setattr("artisan_submitit.software.verify_native_gpu_loader", Mock())
-    verify = Mock(return_value=gpu_launcher)
+    verify = Mock(return_value=measured_launcher)
     monkeypatch.setattr(SIFProbeSpec, "verify", verify)
     selected = []
     monkeypatch.setattr(
@@ -913,12 +881,12 @@ def test_sif_adapter_installs_measured_launcher_only_in_execution_copy(
         Mock(), working_root=tmp_path, runtime_env={}, public_runtime_env=()
     )
     assert len(selected) == 1
-    assert selected[0].container_launcher == gpu_launcher
+    assert selected[0].container_launcher == measured_launcher
     assert selected[0].container_runtime.gpu_devices == allocation.devices
     assert selected[0].gpu_driver == allocation.driver
     assert local.container_launcher == sif.launcher
     assert local.container_runtime.gpu_devices is None
-    verify.assert_called_once_with(allocation, expected=gpu_launcher)
+    verify.assert_called_once_with(allocation, expected=measured_launcher)
 
 
 @pytest.mark.parametrize("missing", [False, True])
@@ -962,27 +930,3 @@ def test_fixed_sif_probe_checks_container_without_scientific_calls(
         assert profile.sif == sif
         assert profile.container_launcher == gpu_launcher
         assert profile.software == allocation.software_profile()
-
-
-@pytest.mark.parametrize("missing", [False, True])
-def test_sif_selected_libraries_must_match_fresh_native_driver(
-    monkeypatch: pytest.MonkeyPatch,
-    allocation: NativeGPUAllocation,
-    sif: SIFProbeSpec,
-    gpu_launcher: ContainerLauncherIdentity,
-    missing: bool,
-) -> None:
-    values = gpu_launcher.model_dump()
-    if missing:
-        values["helpers"] = values["helpers"][:-1]
-    else:
-        values["helpers"][0]["sha256"] = "f" * 64
-    changed = ContainerLauncherIdentity.model_validate(values)
-    monkeypatch.setattr(
-        ApptainerRuntime,
-        "identity",
-        lambda runtime: changed if runtime.gpu_devices else sif.launcher,
-    )
-    monkeypatch.setattr(gpu, "verify_sif_environment", Mock())
-    with pytest.raises(ValueError, match="freshly measured CUDA"):
-        sif.verify(allocation)

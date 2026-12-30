@@ -24,7 +24,6 @@ from artisan.orchestration.runner_api import (
     PreparedNativeEnvironment,
     native_executable,
     verify_native_environment,
-    verify_wheel_installation,
 )
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name, parse_wheel_filename
@@ -342,7 +341,6 @@ def prepare(args: argparse.Namespace) -> dict[str, object]:
             environment=environment,
         )
         interpreter = destination / ".pixi/envs" / name / "bin/python"
-        verify_wheel_installation(built, interpreter=interpreter)
         _run(
             [
                 str(interpreter),

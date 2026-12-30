@@ -20,7 +20,6 @@ def main() -> None:
     from artisan.orchestration.runner_api import (
         RunnerResources,
         compile_definition,
-        verify_wheel_installation,
     )
     from artisan.schemas import Environment
     from slurm_qualification_app import ManagedWait, ObservableWait, PackedWait
@@ -36,8 +35,6 @@ def main() -> None:
     args = parser.parse_args()
     profile = args.profile.resolve()
     control = args.control_root.resolve()
-    wheels = tuple(sorted((profile / "wheels").glob("*.whl")))
-    verify_wheel_installation(wheels, interpreter=Path(sys.executable))
     cache = profile / "prepared"
     cache.mkdir(exist_ok=True)
     resources = RunnerResources(cpus=1, memory_gb=1, gpus=0, time_limit="00:05:00")
@@ -106,7 +103,6 @@ def main() -> None:
         compile_definition(DataGenerator), resources, application_modules=applications
     )
     assert intra_software.software_cacheable
-    verify_wheel_installation(wheels, interpreter=Path(sys.executable))
     (control / "targets.json").write_text(
         json.dumps(
             {

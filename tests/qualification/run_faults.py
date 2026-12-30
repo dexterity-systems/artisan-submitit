@@ -307,7 +307,6 @@ def _timeout(_signum: int, _frame: object) -> None:
 
 def main() -> None:
     import pytest
-    from artisan.orchestration.runner_api import verify_wheel_installation
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", type=Path, required=True)
@@ -325,8 +324,6 @@ def main() -> None:
     }
     root, profile = args.root.resolve(), args.profile.resolve()
     root.mkdir(parents=True, exist_ok=False)
-    wheels = tuple(sorted((profile / "wheels").glob("*.whl")))
-    verify_wheel_installation(wheels, interpreter=Path(sys.executable))
     os.environ.update(
         ARTISAN_SLURM_MANIFEST=str(profile / "pixi.toml"),
         ARTISAN_SLURM_CACHE=str(profile / "prepared"),
@@ -388,12 +385,6 @@ def main() -> None:
             report["scenario_proof_passed"] = True
         except Exception as error:
             report["proof_error"] = type(error).__name__
-        try:
-            verify_wheel_installation(wheels, interpreter=Path(sys.executable))
-            report["installed_bytes_unchanged"] = True
-        except Exception as error:
-            report["installed_bytes_unchanged"] = False
-            report["installed_error"] = type(error).__name__
         report["seconds"] = time.monotonic() - started
         report["passed"] = bool(
             report.get("pytest_status") == 0
@@ -401,7 +392,6 @@ def main() -> None:
             and not errors
             and report["scenario_proof_passed"]
             and report["scheduler_terminal"]
-            and report["installed_bytes_unchanged"]
             and report["test_seconds"] <= 300
             and report["seconds"] <= 330
         )

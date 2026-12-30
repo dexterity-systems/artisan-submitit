@@ -85,14 +85,6 @@ class SIFProbeSpec(BaseModel):
         for target in self.targets:
             verify_sif_environment(target, apptainer=self.runtime)
         measured = replace(self.runtime, gpu_devices=allocation.devices).identity()
-        payloads = {item.path: item.sha256 for item in measured.helpers}
-        if any(
-            payloads.get(f"gpu/rootfs/.singularity.d/libs/{library.name}")
-            != library.sha256
-            for library in allocation.libraries
-        ):
-            msg = "Scheduled SIF does not expose the freshly measured CUDA driver libraries"
-            raise ValueError(msg)
         if expected is not None and measured != expected:
             msg = "Scheduled SIF GPU software changed after current qualification"
             raise ValueError(msg)
