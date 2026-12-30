@@ -13,7 +13,7 @@ from artisan.orchestration.runner_api import (
     AssignmentDispatch,
     AssignmentReplyContext,
     InertWorkerCall,
-    SealedDelivery,
+    StagedDelivery,
     WorkerExecutionContext,
     execute_staged_assignment,
     overlay_package_versions,
@@ -106,7 +106,7 @@ def execute_assignment_call(
     context: WorkerExecutionContext,
     pack_id: str,
     index: int,
-) -> SealedDelivery:
+) -> StagedDelivery:
     return execute_staged_assignment(
         admitted,
         software,

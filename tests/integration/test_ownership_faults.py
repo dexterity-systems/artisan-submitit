@@ -11,16 +11,18 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+import polars as pl
 import pytest
 from artisan.errors import PersistenceIntegrityError
 from artisan.orchestration import CancellationStatus, PipelineManager, StepStatus
+from artisan.orchestration.engine.current_outputs import read_current_step_outputs
 from artisan.orchestration.runner_api import (
     AssignmentReply,
     CommandOwnershipError,
     OwnershipState,
-    compile_definition,
 )
-from artisan.storage.io.retained_seal import capture_retained_delivery
+from artisan.schemas.enums import TablePath
+from artisan.storage.io.retained_seal import load_done_marker
 
 from artisan_submitit.cancellation import cancel_jobs, query_job_states
 from artisan_submitit.control import (
@@ -463,30 +465,27 @@ def test_requeue_restores_payload_and_retains_first_entry_unknown(
             execution.handles[0].attempt
         )
         assert receipt.delivery.delivery_id == new_deliveries[0]
-        with capture_retained_delivery(
-            receipt,
-            {},
-            expected_recipe=compile_definition(
-                ObservableWait, params={"marker_root": str(marker), "duration": 120}
-            ).recipe,
-            fs=owner._committer.fs,
-        ):
-            pass
+        marker_data = load_done_marker(receipt.done_uri)
+        assert marker_data.unit_id == receipt.delivery.delivery_id
         result = future.result(timeout=90)
         assert result.status == StepStatus.FAILED, result
         assert result.cancellation_status == CancellationStatus.UNKNOWN, result
         assert owner.ownership_state() == OwnershipState.UNKNOWN
         execution = executions(owner)[0]
-        assert execution.results.outputs(execution.record.step_run_id) == ()
-        state = owner._committer.journal.state(execution.handles[0].attempt.assignment)
-        assert state is not None
-        winner = state.winner.receipt if state.winner is not None else None
-        if winner is not None:
-            assert all(
-                winner.delivery.delivery_id not in path for path in old_deliveries
-            )
-        plans = execution.reader.completed_plans()
-        accepted = [plan.receipt.model_dump(mode="json") for plan in plans]
+        assert (
+            read_current_step_outputs(owner._committer, execution.record.step_run_id)
+            == ()
+        )
+        units_before = (
+            owner._committer.scan_table(TablePath.UNITS)
+            .filter(pl.col("step_run_id") == execution.record.step_run_id)
+            .collect()
+        )
+        accepted = (
+            units_before.filter(pl.col("status") == "completed")
+            .select("unit_id")
+            .to_dicts()
+        )
         retried = owner.run(
             ObservableWait,
             params={"marker_root": str(tmp_path / "retry-marker"), "duration": 0},
@@ -495,11 +494,12 @@ def test_requeue_restores_payload_and_retains_first_entry_unknown(
         )
         assert retried.status == StepStatus.FAILED
         assert not executions(owner)[-1].handles
-        assert not executions(owner)[-1]._admissions
-        assert (
-            owner._committer.journal.state(execution.handles[0].attempt.assignment)
-            == state
+        units_after = (
+            owner._committer.scan_table(TablePath.UNITS)
+            .filter(pl.col("step_run_id") == execution.record.step_run_id)
+            .collect()
         )
+        assert units_after.equals(units_before)
         _resume_rejected(owner, tmp_path)
         with pytest.raises(CommandOwnershipError):
             owner.close()
@@ -532,7 +532,7 @@ def test_requeue_restores_payload_and_retains_first_entry_unknown(
                     "second_seal_verified": True,
                     "terminal": result.model_dump(mode="json"),
                     "fault": fault,
-                    "winner": winner.model_dump(mode="json") if winner else None,
+                    "winner": accepted[0] if accepted else None,
                     "accepted_receipts": accepted,
                     "operation_cacheable": ObservableWait.cacheable,
                     "retry_fenced": True,

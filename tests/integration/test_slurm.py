@@ -104,8 +104,7 @@ def test_ordered_packs_curator_and_cache(tmp_path: Path) -> None:
                     first.reference.accepted_by.step_run_id == transformed.step_run_id
                 )
                 assert again.reference.accepted_by.step_run_id == cached.step_run_id
-                assert first.reference.delivery_id == again.reference.delivery_id
-                assert first.reference.seal_digest == again.reference.seal_digest
+                assert first.reference.unit_id != again.reference.unit_id
                 assert first.reference.address == again.reference.address
                 assert first.artifact.artifact_id == again.artifact.artifact_id
                 assert first.artifact.artifact_type == again.artifact.artifact_type

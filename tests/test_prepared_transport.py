@@ -18,7 +18,7 @@ from artisan.orchestration.runner_api import (
     AssignmentReply,
     CommandOwnershipError,
     OwnershipState,
-    SealedDelivery,
+    StagedDelivery,
 )
 from artisan.schemas.execution.delivery_diagnostics import DeliveryDiagnostics
 
@@ -78,14 +78,13 @@ def _entry(owner: ProbeOwner, *, unknown: bool = False) -> tuple[Path, PackReque
     identity = EntryIdentity(
         pack_id="a" * 32, entry_id=entry_id, job_id="41", step_id="41"
     )
-    receipt = SealedDelivery.model_validate(
+    receipt = StagedDelivery.model_validate(
         {
             "delivery": {
                 "attempt": _attempt().model_dump(),
                 "delivery_id": uuid.uuid4().hex,
             },
-            "seal_uri": "memory://candidate/retained.json",
-            "seal_digest": "e" * 32,
+            "done_uri": "/tmp/staging/run/step/unit_0/done.json",
         }
     )
     reply = AssignmentReply(attempt=_attempt(), kind="success", receipt=receipt)
@@ -136,7 +135,6 @@ def _diagnostics(delivery_id: str) -> DeliveryDiagnostics:
                 "delivery_id": delivery_id,
             },
             "timestamp_start": "2020-01-01T00:00:00Z",
-            "seal_digest": None,
             "outcome": "infrastructure",
             "cleanup": "closed",
             "duration_seconds": 1.0,
