@@ -444,6 +444,7 @@ class PackOwner(ABC):
                 )
             ):
                 if scheduler_id is not None and not cancel_sent:
+                    self._publish_requests()
                     error = cancel_jobs(
                         [scheduler_id],
                         timeout=max(0.01, min(1.0, self._deadline - time.monotonic())),

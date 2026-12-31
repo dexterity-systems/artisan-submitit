@@ -187,7 +187,10 @@ def test_queued_cancel_requires_positive_never_started_proof(
         assert not tuple((pack / "entries").glob("*"))
         assert not (tmp_path / "queued-marker" / "ready.json").exists()
         execution = executions(queued)[0]
-        assert execution.results.outputs(execution.record.step_run_id) == ()
+        assert (
+            read_current_step_outputs(queued._committer, execution.record.step_run_id)
+            == ()
+        )
         (marker / "stop").touch()
         survived = running.result(timeout=60)
         assert survived.status == StepStatus.SUCCEEDED, survived.error
@@ -225,7 +228,11 @@ def test_expired_native_owner_deadline_retains_unknown_and_fences_retry(
     try:
         future = owner.submit(
             ObservableWait,
-            params={"marker_root": str(marker), "duration": 120},
+            params={
+                "marker_root": str(marker),
+                "duration": 120,
+                "ignore_sigterm": True,
+            },
             runner_resources=RESOURCES,
         )
         wait_ready(marker)
@@ -253,13 +260,19 @@ def test_expired_native_owner_deadline_retains_unknown_and_fences_retry(
         assert result.cancellation_status == CancellationStatus.UNKNOWN, result
         assert owner.ownership_state() == OwnershipState.UNKNOWN
         execution = executions(owner)[0]
-        assert execution.results.outputs(execution.record.step_run_id) == ()
-        original = owner._committer.journal.state(
-            execution.handles[0].attempt.assignment
+        assert (
+            read_current_step_outputs(owner._committer, execution.record.step_run_id)
+            == ()
         )
-        assert original is not None
-        assert original.cancelled
-        assert original.winner is None
+        units_before = (
+            owner._committer.scan_table(TablePath.UNITS)
+            .filter(pl.col("step_run_id") == execution.record.step_run_id)
+            .collect()
+        )
+        assert (
+            units_before.filter(pl.col("status").is_in(["completed", "reused"])).height
+            == 0
+        )
         retried = owner.run(
             ObservableWait,
             params={"marker_root": str(tmp_path / "retry-marker"), "duration": 0},
@@ -267,11 +280,12 @@ def test_expired_native_owner_deadline_retains_unknown_and_fences_retry(
         )
         assert retried.status != StepStatus.SUCCEEDED
         assert not executions(owner)[-1].handles
-        assert not executions(owner)[-1]._admissions
-        assert (
-            owner._committer.journal.state(execution.handles[0].attempt.assignment)
-            == original
+        units_after = (
+            owner._committer.scan_table(TablePath.UNITS)
+            .filter(pl.col("step_run_id") == execution.record.step_run_id)
+            .collect()
         )
+        assert units_after.equals(units_before)
         _resume_rejected(owner, tmp_path)
         with pytest.raises(CommandOwnershipError):
             owner.close()
