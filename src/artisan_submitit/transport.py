@@ -23,7 +23,7 @@ from artisan.orchestration.runner_api import (
     CommandOwnershipError,
     OwnershipState,
     RunnerResources,
-    SealedDelivery,
+    StagedDelivery,
     WorkerOwner,
 )
 
@@ -129,7 +129,7 @@ class SchedulerHandle[ResultT]:
     def decode(self, encoded: str) -> ResultT: ...
 
 
-class SchedulerAssignmentHandle(SchedulerHandle[SealedDelivery]):
+class SchedulerAssignmentHandle(SchedulerHandle[StagedDelivery]):
     def __init__(
         self, owner: PackOwner, index: int, attempt: AssignmentAttempt
     ) -> None:
@@ -145,7 +145,7 @@ class SchedulerAssignmentHandle(SchedulerHandle[SealedDelivery]):
         """Return worker observations from the reply that decided this unit's result."""
         return self._diagnostics
 
-    def decode(self, encoded: str) -> SealedDelivery:
+    def decode(self, encoded: str) -> StagedDelivery:
         reply = AssignmentReply.model_validate_json(encoded)
         if not self.done() and reply.attempt == self.attempt:
             self._diagnostics = reply.diagnostics
@@ -444,6 +444,7 @@ class PackOwner(ABC):
                 )
             ):
                 if scheduler_id is not None and not cancel_sent:
+                    self._publish_requests()
                     error = cancel_jobs(
                         [scheduler_id],
                         timeout=max(0.01, min(1.0, self._deadline - time.monotonic())),

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import time
 from enum import StrEnum
 from pathlib import Path
@@ -57,37 +58,50 @@ class ObservableWait(OperationDefinition):
         fail: bool = Field(
             default=False, description="Raise after recording readiness."
         )
+        ignore_sigterm: bool = Field(
+            default=False,
+            description="Ignore SIGTERM so a short cleanup deadline expires before exit.",
+        )
 
     params: Params
 
     def execute_function(self, inputs: ExecuteInput) -> None:
         """Record live execution identity without borrowing scheduler authority."""
-        root = Path(self.params.marker_root)
-        root.mkdir(parents=True, exist_ok=True)
-        (root / "ready.json").write_text(
-            json.dumps(
-                {
-                    "pid": os.getpid(),
-                    "cwd": str(Path.cwd()),
-                    "job": os.environ.get("SLURM_JOB_ID"),
-                    "step": os.environ.get("SLURM_STEP_ID"),
-                }
+        previous_sigterm = (
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            if self.params.ignore_sigterm
+            else None
+        )
+        try:
+            root = Path(self.params.marker_root)
+            root.mkdir(parents=True, exist_ok=True)
+            (root / "ready.json").write_text(
+                json.dumps(
+                    {
+                        "pid": os.getpid(),
+                        "cwd": str(Path.cwd()),
+                        "job": os.environ.get("SLURM_JOB_ID"),
+                        "step": os.environ.get("SLURM_STEP_ID"),
+                    }
+                )
             )
-        )
-        if self.params.fail:
-            msg = "intentional scheduler operation failure"
-            raise RuntimeError(msg)
-        started = time.monotonic()
-        while (
-            time.monotonic() - started < self.params.duration
-            and not (root / "stop").exists()
-        ):
-            (root / "heartbeat").write_text(str(time.monotonic_ns()))
-            time.sleep(0.05)
-        elapsed = time.monotonic() - started
-        (Path(inputs.execute_dir) / "wait_marker.csv").write_text(
-            f"requested,actual\n{self.params.duration},{elapsed}\n"
-        )
+            if self.params.fail:
+                msg = "intentional scheduler operation failure"
+                raise RuntimeError(msg)
+            started = time.monotonic()
+            while (
+                time.monotonic() - started < self.params.duration
+                and not (root / "stop").exists()
+            ):
+                (root / "heartbeat").write_text(str(time.monotonic_ns()))
+                time.sleep(0.05)
+            elapsed = time.monotonic() - started
+            (Path(inputs.execute_dir) / "wait_marker.csv").write_text(
+                f"requested,actual\n{self.params.duration},{elapsed}\n"
+            )
+        finally:
+            if previous_sigterm is not None:
+                signal.signal(signal.SIGTERM, previous_sigterm)
 
     def postprocess(self, inputs: PostprocessInput) -> ArtifactResult:
         """Publish the file produced by both native and command execution."""

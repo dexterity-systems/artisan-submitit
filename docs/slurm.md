@@ -36,9 +36,8 @@ the current driver/launcher software before cache lookup. A probe failure retain
 its owner and cannot authorize scientific admission. UUIDs belong to the fresh
 allocation, not reusable software identity. Native/Pixi execution and prepared
 Apptainer SIF tools use this same allocation check. For SIF tools, the probe also
-checks prepared image metadata, launcher configuration and the GPU libraries
-selected for injection. Worker entry repeats these checks before loading
-scientific calls.
+checks prepared image metadata and the Apptainer launcher. Worker entry repeats
+these checks before loading scientific calls.
 Leave the controller runtime's `gpu_devices` unset so only the fresh allocation
 supplies devices. Docker GPU tools remain rejected. Qualify actual SIF mounts
 and device visibility on your site before relying on this runtime combination.

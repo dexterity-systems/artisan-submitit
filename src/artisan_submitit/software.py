@@ -27,7 +27,6 @@ from artisan.orchestration.runner_api import (
     RunnerResources,
     RuntimeCompatibility,
     native_executable,
-    verify_native_gpu_loader,
 )
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -295,7 +294,6 @@ class SlurmSoftware(PreparedAssignmentSoftware):
         )
         if self.gpu.sif is not None:
             self.gpu.sif.verify(allocation, expected=self.gpu.container_launcher)
-        verify_native_gpu_loader(allocation)
         return allocation
 
     def verify(self, plan: CompiledPlan) -> None:

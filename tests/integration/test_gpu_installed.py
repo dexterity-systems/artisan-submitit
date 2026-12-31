@@ -151,10 +151,8 @@ def test_gpu_kernel_activation_and_current_probe_cache(
                 assert value["activation"] == "prepared-native-gpu"
                 assert value["literal"] is None
                 assert value["selected"] is None
-                assert value["loader_path"].endswith("/command-runtime/gpu-driver")
                 assert value["executable"].endswith("/.pixi/envs/gpu-tool/bin/python")
                 assert "execute" in Path(value["cwd"]).parts
-                assert len(value["driver_payloads"]) == 2
         before = set(_packs(selected.log_folder))
         cached = owner.run(definition, **arguments)
         assert cached.status == StepStatus.SUCCEEDED, cached.error
@@ -190,16 +188,6 @@ def test_gpu_kernel_activation_and_current_probe_cache(
         assert all(
             value["cuda_visible_devices"] not in request.model_dump_json()
             for value in values
-        )
-    if kind == "command":
-        scientific = next(
-            request
-            for request in requests.values()
-            if request.gpu is not None and request.probe is None
-        )
-        expected = {item.sha256 for item in scientific.gpu.software.libraries}
-        assert all(
-            set(value["driver_payloads"].values()) == expected for value in values
         )
     (tmp_path / "gpu-result.json").write_text(
         json.dumps(

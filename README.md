@@ -109,7 +109,7 @@ step never authorizes cancelling its containing allocation or sibling steps.
 GPU work supports native/Pixi execution and prepared Apptainer SIF tools on an
 exact concrete node. A fresh scheduled probe checks software before cache lookup;
 worker entry rechecks the allocated devices before loading scientific calls. SIF
-checks also cover the image, launcher configuration and selected GPU libraries.
+checks also cover the prepared image metadata and Apptainer launcher.
 The controller's Apptainer runtime must leave `gpu_devices` unset: execution uses
 the scheduler's fresh allocation. Docker GPU tools remain rejected. Container
 use requires a prepared and verified site capability; qualify actual SIF mounts

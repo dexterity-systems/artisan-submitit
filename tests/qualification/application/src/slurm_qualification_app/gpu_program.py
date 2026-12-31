@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import runpy
@@ -46,18 +45,6 @@ def main() -> None:
         selected=os.environ.get("QUALIFICATION_SELECTED"),
         cwd=str(Path.cwd()),
     )
-    paths = {
-        fields[5]
-        for line in Path("/proc/self/maps").read_text().splitlines()
-        if len(fields := line.split(maxsplit=5)) == 6
-        and Path(fields[5]).name.startswith(
-            ("libcuda.so", "libnvidia-ptxjitcompiler.so")
-        )
-    }
-    payload["driver_payloads"] = {
-        Path(path).name: hashlib.sha256(Path(path).read_bytes()).hexdigest()
-        for path in sorted(paths)
-    }
     args.destination.write_text(json.dumps(payload, sort_keys=True))
 
 

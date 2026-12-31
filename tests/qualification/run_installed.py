@@ -14,8 +14,6 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Literal
 
-from artisan.utils.configuration_secrets import COMMAND_ATTACHMENT_ENV
-
 from artisan_submitit.cancellation import cancel_jobs, query_job_states
 from artisan_submitit.control import (
     EntryEvidence,
@@ -108,10 +106,7 @@ def _timeout(_signum: int, _frame: object) -> None:
 
 
 def main() -> None:
-    for name in COMMAND_ATTACHMENT_ENV:
-        os.environ.pop(name, None)
     import pytest
-    from artisan.orchestration.runner_api import verify_wheel_installation
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", required=True, type=Path)
@@ -152,8 +147,6 @@ def main() -> None:
     root = args.root.resolve()
     root.mkdir(parents=True, exist_ok=False)
     profile = args.profile.resolve()
-    wheels = tuple(sorted((profile / "wheels").glob("*.whl")))
-    verify_wheel_installation(wheels, interpreter=Path(sys.executable))
     os.environ.update(
         ARTISAN_SLURM_MANIFEST=str(profile / "pixi.toml"),
         ARTISAN_SLURM_CACHE=str(profile / "prepared"),
@@ -282,13 +275,6 @@ def main() -> None:
         report["scheduler_states"] = {
             job: observation.state for job, observation in observations.items()
         }
-        try:
-            verify_wheel_installation(wheels, interpreter=Path(sys.executable))
-            report["installed_bytes_unchanged"] = True
-        except Exception as error:
-            report["installed_bytes_unchanged"] = False
-            report["installed_verification_error"] = type(error).__name__
-            failed = True
         report["seconds"] = time.monotonic() - started
         report["passed"] = not failed and bool(report["scheduler_terminal"])
         (root / "result.json").write_text(json.dumps(report, indent=2) + "\n")
